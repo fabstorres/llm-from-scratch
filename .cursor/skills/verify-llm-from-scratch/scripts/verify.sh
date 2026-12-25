@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+cd "$REPO_ROOT"
+
+cmd="${1:-}"
+shift || true
+
+run_doctor() {
+  echo "=== doctor ==="
+  command -v uv >/dev/null
+  uv --version
+  for f in tokenizer.py preprocess.py model.py train.py generate.py data/shakespeare.txt; do
+    test -f "$f"
+  done
+  uv run python -c '
+import sys, numpy, pyarrow, tiktoken, tokenizers, torch, tqdm
+from train import get_device
+assert sys.version_info >= (3, 12), f"Python 3.12+ required, found {sys.version}"
+print("python deps OK | python:", sys.version.split()[0], "| tokenizers:", tokenizers.__version__, "| torch:", torch.__version__, "| device:", get_device())
+'
+}
+
+run_cleanup() {
+  local target="${1:-}"
+  if [[ -z "$target" || "$target" != /tmp/llm-verify-* ]]; then
+    echo "Refusing to clean path outside /tmp/llm-verify-*: '$target'" >&2
+    exit 1
+  fi
+  rm -rf "$target"
+  echo "Cleaned scratch dir: $target"
+}
+
+run_drive() {
+  local evidence_dir=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --evidence-dir)
+        evidence_dir="$2"
+        shift 2
+        ;;
+      *)
+        echo "Unknown argument: $1" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  if [[ -z "$evidence_dir" ]]; then
+    echo "Usage: verify.sh drive --evidence-dir <dir>" >&2
+    exit 1
+  fi
+
+  mkdir -p "$evidence_dir"
+  local transcript="$evidence_dir/verify_transcript.log"
+  local scratch_dir
+  scratch_dir="$(mktemp -d /tmp/llm-verify-XXXXXX)"
+  trap "run_cleanup '$scratch_dir'" EXIT
+
+  {
+    run_doctor
+
+    echo "=== seed synthetic parquet + legacy char .bin fixtures ==="
+    mkdir -p "$scratch_dir/parquet"
+    uv run python - "$scratch_dir" <<'PY'
+import json, sys
+from pathlib import Path
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+d = Path(sys.argv[1])
+text = Path("data/shakespeare.txt").read_text(encoding="utf-8")
+chunks = [chunk.strip() for chunk in text.split("\n\n") if chunk.strip()]
+pq.write_table(pa.table({"text": chunks}), d / "parquet/shard.parquet")
+
+sample_text = text[:20_000]
+vocab = sorted(set(sample_text))
+stoi = {c: i for i, c in enumerate(vocab)}
+np.asarray([stoi[c] for c in sample_text], dtype=np.uint16).tofile(d / "legacy_char.bin")
+(d / "legacy_char.bin.json").write_text(
+    json.dumps({"dtype": "uint16", "vocab": vocab}, ensure_ascii=False),
+    encoding="utf-8",
+)
+print(f"Seeded {len(chunks)} parquet docs and {len(sample_text)} legacy char tokens")
+PY
+
+    echo "=== feature: preprocess-bpe (train + pack) ==="
+    uv run python preprocess.py "$scratch_dir/parquet" --output "$scratch_dir/sample.bin" --vocab-size 512 --train-shards 1
+
+    echo "=== feature: preprocess-bpe (reuse tokenizer) ==="
+    uv run python preprocess.py "$scratch_dir/parquet" --output "$scratch_dir/sample_reuse.bin" --tokenizer "$scratch_dir/sample.tokenizer.json"
+
+    echo "=== feature: preprocess-bpe (verify artifacts + roundtrip) ==="
+    uv run python - "$scratch_dir" <<'PY'
+import json, sys
+from pathlib import Path
+from tokenizer import BPETokenizer
+
+d = Path(sys.argv[1])
+meta = json.loads((d / "sample.bin.json").read_text(encoding="utf-8"))
+assert meta["dtype"] == "uint16", meta
+assert meta["tokenizer_type"] == "bpe", meta
+assert meta["vocab_size"] <= 512, meta
+b1 = (d / "sample.bin").stat().st_size
+b2 = (d / "sample_reuse.bin").stat().st_size
+assert b1 > 0 and b1 % 2 == 0 and b1 == b2, (b1, b2)
+
+tok = BPETokenizer.load(d / "sample.tokenizer.json")
+probe = "To be, or not to be:\nThat is the question — café!"
+assert tok.decode(tok.encode(probe)) == probe
+print(f"preprocess-bpe verified: vocab={tok.vocab_size}, tokens={b1 // 2}")
+PY
+
+    echo "=== feature: train-gpt (BPE .bin) ==="
+    uv run python train.py "$scratch_dir/sample.bin" --output-dir "$scratch_dir/run-bpe" --max-steps 5 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+
+    echo "=== feature: train-gpt (BPE .txt via --tokenizer) ==="
+    uv run python train.py data/shakespeare.txt --tokenizer "$scratch_dir/sample.tokenizer.json" --output-dir "$scratch_dir/run-bpe-txt" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+
+    echo "=== feature: train-gpt (legacy char .bin) ==="
+    uv run python train.py "$scratch_dir/legacy_char.bin" --output-dir "$scratch_dir/run-legacy-bin" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+
+    echo "=== feature: train-gpt (char .txt) ==="
+    uv run python train.py data/shakespeare.txt --output-dir "$scratch_dir/run-char" --max-steps 3 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+
+    echo "=== feature: train-gpt (verify checkpoints + loss_log) ==="
+    uv run python - "$scratch_dir" <<'PY'
+import json, math, sys
+from pathlib import Path
+import torch
+
+d = Path(sys.argv[1])
+bpe_ckpt = torch.load(d / "run-bpe/checkpoint_final.pt", map_location="cpu", weights_only=False)
+assert bpe_ckpt["tokenizer_type"] == "bpe" and "tokenizer_json" in bpe_ckpt
+bpe_log = json.loads((d / "run-bpe/loss_log.json").read_text(encoding="utf-8"))
+assert bpe_log["steps"] == [0, 1, 2, 3, 4]
+assert len(bpe_log["train"]) == 5 and len(bpe_log["val"]) == 1
+assert all(math.isfinite(v) for v in bpe_log["train"] + bpe_log["val"])
+
+bpe_txt_ckpt = torch.load(d / "run-bpe-txt/checkpoint_final.pt", map_location="cpu", weights_only=False)
+assert bpe_txt_ckpt["tokenizer_type"] == "bpe"
+
+legacy_ckpt = torch.load(d / "run-legacy-bin/checkpoint_final.pt", map_location="cpu", weights_only=False)
+assert legacy_ckpt["tokenizer_type"] == "char" and "stoi" in legacy_ckpt
+
+char_ckpt = torch.load(d / "run-char/checkpoint_final.pt", map_location="cpu", weights_only=False)
+assert char_ckpt["tokenizer_type"] == "char" and "stoi" in char_ckpt and "itos" in char_ckpt
+print("train-gpt verified: BPE .bin, BPE .txt, legacy char .bin, and char .txt OK")
+PY
+
+    echo "=== feature: generate-text (BPE deterministic + prompt prefix) ==="
+    out1="$(uv run python generate.py "$scratch_dir/run-bpe/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --seed 42)"
+    out2="$(uv run python generate.py "$scratch_dir/run-bpe/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --seed 42)"
+    test "$out1" = "$out2"
+    [[ "$out1" == "To be or not"* ]]
+    echo "BPE output: $out1"
+
+    echo "=== feature: generate-text (top_k > vocab_size guard) ==="
+    out_tk="$(uv run python generate.py "$scratch_dir/run-char/checkpoint_final.pt" --prompt "To be" --max_new_tokens 10 --top_k 9999 --seed 7)"
+    [[ "$out_tk" == "To be"* ]]
+    echo "top_k guard output: $out_tk"
+
+    if [[ -f "model-03/checkpoint_final.pt" ]]; then
+      echo "=== feature: generate-text (legacy model-03 char checkpoint) ==="
+      out_legacy="$(uv run python generate.py model-03/checkpoint_final.pt --prompt "The " --max_new_tokens 20 --seed 42)"
+      [[ "$out_legacy" == "The "* ]]
+      echo "Legacy output: $out_legacy"
+    else
+      echo "=== feature: generate-text (legacy skipped: model-03/checkpoint_final.pt missing) ==="
+    fi
+
+    echo "=== ALL VERIFICATION CHECKS PASSED ==="
+  } 2>&1 | sed -E 's/^.*\r//' | tee "$transcript"
+}
+
+case "$cmd" in
+  doctor)
+    run_doctor
+    ;;
+  drive)
+    run_drive "$@"
+    ;;
+  cleanup)
+    run_cleanup "$@"
+    ;;
+  *)
+    echo "Usage: verify.sh {doctor|drive --evidence-dir <dir>|cleanup <scratch_dir>}" >&2
+    exit 1
+    ;;
+esac
