@@ -1,0 +1,57 @@
+=== doctor ===
+uv 0.8.8
+python deps OK | python: 3.12.11 | tokenizers: 0.23.3 | torch: 2.11.0+cu130 | device: cuda
+=== seed synthetic parquet + legacy char .bin fixtures ===
+Seeded 7222 parquet docs and 20000 legacy char tokens
+=== feature: preprocess-bpe (train + pack) ===
+
+
+
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 58869.88 docs/s]
+Wrote /tmp/llm-verify-dwkrwm/sample.bin
+Wrote /tmp/llm-verify-dwkrwm/sample.bin.json
+Tokenizer: /tmp/llm-verify-dwkrwm/sample.tokenizer.json
+Vocabulary size: 512
+Total tokens: 568,586
+=== feature: preprocess-bpe (reuse tokenizer) ===
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 57136.40 docs/s]
+Wrote /tmp/llm-verify-dwkrwm/sample_reuse.bin
+Wrote /tmp/llm-verify-dwkrwm/sample_reuse.bin.json
+Tokenizer: /tmp/llm-verify-dwkrwm/sample.tokenizer.json
+Vocabulary size: 512
+Total tokens: 568,586
+=== feature: preprocess-bpe (verify artifacts + roundtrip) ===
+preprocess-bpe verified: vocab=512, tokens=568586
+=== feature: train-gpt (BPE .bin) ===
+Using device: cuda
+Dataset: 568,586 tokens, vocab size: 512
+Model: 2L/2H/64D, 0.13M params
+Step     0 | val loss: 6.3915
+Training: 100%|██████████| 5/5 [00:00<00:00, 15.54it/s, loss=6.4219, lr=5.00e-05]
+=== feature: train-gpt (BPE .txt via --tokenizer) ===
+Using device: cuda
+Dataset: 575,809 tokens, vocab size: 512
+Model: 2L/2H/64D, 0.13M params
+Step     0 | val loss: 6.3972
+Training: 100%|██████████| 2/2 [00:00<00:00,  7.01it/s, loss=6.3650, lr=2.00e-05]
+=== feature: train-gpt (legacy char .bin) ===
+Using device: cuda
+Dataset: 20,000 tokens, vocab size: 58
+Model: 2L/2H/64D, 0.11M params
+Step     0 | val loss: 4.2047
+Training: 100%|██████████| 2/2 [00:00<00:00,  6.42it/s, loss=4.1890, lr=2.00e-05]
+=== feature: train-gpt (char .txt) ===
+Using device: cuda
+Dataset: 1,115,394 tokens, vocab size: 65
+Model: 2L/2H/64D, 0.11M params
+Step     0 | val loss: 4.3714
+Training: 100%|██████████| 3/3 [00:00<00:00, 10.34it/s, loss=4.4448, lr=3.00e-05]
+=== feature: train-gpt (verify checkpoints + loss_log) ===
+train-gpt verified: BPE .bin, BPE .txt, legacy char .bin, and char .txt OK
+=== feature: generate-text (BPE deterministic + prompt prefix) ===
+BPE output: To be or not�^But� Mven ifceING	�T��i� have would{
+=== feature: generate-text (top_k > vocab_size guard) ===
+top_k guard output: To be'FchbN:Wrp
+=== feature: generate-text (legacy model-03 char checkpoint) ===
+Legacy output: The we, with ware horted
+=== ALL VERIFICATION CHECKS PASSED ===
