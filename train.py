@@ -1,5 +1,7 @@
+import argparse
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -7,21 +9,24 @@ from tqdm import tqdm
 
 from generate import generate
 from model import GPT, GPTConfig
+from tokenizer import BPETokenizer, CharTokenizer, serialize_tokenizer
 
 
-def load_data(filepath, block_size, batch_size, device):
-    with open(filepath, "r") as f:
+def load_data(filepath, block_size, batch_size, device, tokenizer=None):
+    with open(filepath, "r", encoding="utf-8") as f:
         text = f.read()
 
-    chars = sorted(set(text))
-    vocab_size = len(chars)
-    stoi = {c: i for i, c in enumerate(chars)}
-    itos = {i: c for c, i in stoi.items()}
-
-    tokens = torch.tensor([stoi[c] for c in text], dtype=torch.long)
-    print(f"Dataset: {len(tokens):,} chars, vocab size: {vocab_size}")
+    active_tokenizer = (
+        CharTokenizer.from_text(text) if tokenizer is None else tokenizer
+    )
+    tokens = torch.tensor(active_tokenizer.encode(text), dtype=torch.long)
+    print(f"Dataset: {len(tokens):,} tokens, vocab size: {active_tokenizer.vocab_size}")
 
     def get_batch(split_tokens):
+        if len(split_tokens) <= block_size + 1:
+            raise ValueError(
+                f"Split has {len(split_tokens):,} tokens but block size is {block_size}"
+            )
         ix = torch.randint(len(split_tokens) - block_size - 1, (batch_size,))
         x = torch.stack([split_tokens[i:i + block_size] for i in ix]).to(device)
         y = torch.stack([split_tokens[i + 1:i + block_size + 1] for i in ix]).to(device)
@@ -30,26 +35,37 @@ def load_data(filepath, block_size, batch_size, device):
     n = int(0.9 * len(tokens))
     get_train = lambda: get_batch(tokens[:n])
     get_val = lambda: get_batch(tokens[n:])
-    return get_train, get_val, vocab_size, stoi, itos
+    return get_train, get_val, active_tokenizer
 
 
 def load_bin_data(filepath, block_size, batch_size, device):
-    metadata_path = f"{filepath}.json"
-    with open(metadata_path, "r", encoding="utf-8") as f:
+    bin_path = Path(filepath)
+    metadata_path = Path(f"{filepath}.json")
+    with metadata_path.open("r", encoding="utf-8") as f:
         metadata = json.load(f)
 
     if metadata["dtype"] != "uint16":
         raise ValueError(f"Unsupported token dtype: {metadata['dtype']}")
 
-    vocab = metadata["vocab"]
-    vocab_size = len(vocab)
-    stoi = {char: token_id for token_id, char in enumerate(vocab)}
-    itos = {token_id: char for token_id, char in enumerate(vocab)}
+    if metadata.get("tokenizer_type") == "bpe":
+        tokenizer_ref = Path(metadata["tokenizer_file"])
+        tokenizer_path = (
+            tokenizer_ref
+            if tokenizer_ref.is_absolute()
+            else bin_path.parent / tokenizer_ref
+        )
+        tokenizer = BPETokenizer.load(tokenizer_path)
+        expected_vocab = metadata.get("vocab_size")
+        if expected_vocab is not None and tokenizer.vocab_size != expected_vocab:
+            raise ValueError(
+                f"Tokenizer vocab size ({tokenizer.vocab_size}) does not match "
+                f"metadata ({expected_vocab})"
+            )
+    else:
+        tokenizer = CharTokenizer.from_vocab(metadata["vocab"])
 
-    # Memory mapping keeps the full dataset on disk. Only sampled batches are
-    # copied into RAM and then transferred to the selected device.
     tokens = np.memmap(filepath, dtype=np.uint16, mode="r")
-    print(f"Dataset: {len(tokens):,} tokens, vocab size: {vocab_size}")
+    print(f"Dataset: {len(tokens):,} tokens, vocab size: {tokenizer.vocab_size}")
 
     def get_batch(start, end):
         if end - start <= block_size:
@@ -69,15 +85,16 @@ def load_bin_data(filepath, block_size, batch_size, device):
     n = int(0.9 * len(tokens))
     get_train = lambda: get_batch(0, n)
     get_val = lambda: get_batch(n, len(tokens))
-    return get_train, get_val, vocab_size, stoi, itos
+    return get_train, get_val, tokenizer
 
 
 def get_device():
     if torch.backends.mps.is_available():
-        return torch.device("mps")     # Apple Silicon GPU
-    elif torch.cuda.is_available():
-        return torch.device("cuda")    # NVIDIA GPU
+        return torch.device("mps")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
     return torch.device("cpu")
+
 
 def get_lr(step, warmup_steps, max_steps, max_lr, min_lr):
     if step < warmup_steps:
@@ -88,27 +105,49 @@ def get_lr(step, warmup_steps, max_steps, max_lr, min_lr):
     return min_lr + 0.5 * (max_lr - min_lr) * (1 + math.cos(math.pi * progress))
 
 
-
-def train(data_path, max_steps=5000, batch_size=64,
-          n_layer=6, n_head=6, n_embd=384, block_size=256):
+def train(
+    data_path,
+    max_steps=5000,
+    batch_size=16,
+    n_layer=6,
+    n_head=6,
+    n_embd=384,
+    block_size=256,
+    output_dir=".",
+    tokenizer_path=None,
+):
     device = get_device()
     print(f"Using device: {device}")
 
-    data_loader = load_bin_data if str(data_path).endswith(".bin") else load_data
-    get_train_batch, get_val_batch, vocab_size, stoi, itos = data_loader(
-        data_path, block_size, batch_size, device
-    )
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if str(data_path).endswith(".bin"):
+        if tokenizer_path is not None:
+            raise ValueError(
+                "--tokenizer cannot be used with .bin inputs; tokenizer metadata is read from <dataset>.bin.json"
+            )
+        get_train_batch, get_val_batch, tokenizer = load_bin_data(
+            data_path, block_size, batch_size, device
+        )
+    else:
+        custom_tokenizer = BPETokenizer.load(tokenizer_path) if tokenizer_path else None
+        get_train_batch, get_val_batch, tokenizer = load_data(
+            data_path, block_size, batch_size, device, tokenizer=custom_tokenizer
+        )
 
     config = GPTConfig(
-        vocab_size=vocab_size,
+        vocab_size=tokenizer.vocab_size,
         block_size=block_size,
         n_layer=n_layer,
         n_head=n_head,
         n_embd=n_embd,
     )
     model = GPT(config).to(device)
-    print(f"Model: {n_layer}L/{n_head}H/{n_embd}D, "
-          f"{sum(p.numel() for p in model.parameters()) / 1e6:.1f}M params")
+    print(
+        f"Model: {n_layer}L/{n_head}H/{n_embd}D, "
+        f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f}M params"
+    )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.01)
 
@@ -117,10 +156,10 @@ def train(data_path, max_steps=5000, batch_size=64,
     warmup_steps = 100
 
     loss_log = {"steps": [], "train": [], "val": []}
+    tokenizer_state = serialize_tokenizer(tokenizer)
 
     pbar = tqdm(range(max_steps), desc="Training")
     for step in pbar:
-        # --- validation loss ---
         if step % 100 == 0:
             model.eval()
             with torch.no_grad():
@@ -133,12 +172,10 @@ def train(data_path, max_steps=5000, batch_size=64,
                 tqdm.write(f"Step {step:5d} | val loss: {val_loss:.4f}")
             model.train()
 
-        # --- update learning rate ---
         lr = get_lr(step, warmup_steps, max_steps, max_lr, min_lr)
         for param_group in optimizer.param_groups:
             param_group["lr"] = lr
 
-        # --- training step ---
         x, y = get_train_batch()
         _, loss = model(x, y)
         optimizer.zero_grad()
@@ -148,46 +185,70 @@ def train(data_path, max_steps=5000, batch_size=64,
 
         pbar.set_postfix(loss=f"{loss.item():.4f}", lr=f"{lr:.2e}")
 
-        # --- log loss ---
         loss_log["steps"].append(step)
         loss_log["train"].append(loss.item())
         if step % 100 == 0:
             loss_log["val"].append(val_loss)
 
-        # --- generate sample ---
         if step > 0 and step % 100 == 0:
             model.eval()
-            sample = generate(model, "To be or not", stoi, itos,
-                            max_new_tokens=100, temperature=0.8)
+            sample = generate(
+                model,
+                "To be or not",
+                tokenizer,
+                max_new_tokens=100,
+                temperature=0.8,
+            )
             tqdm.write(f"\n--- Step {step} sample ---\n{sample}\n---\n")
             model.train()
 
-        # --- save checkpoint ---
         if step > 0 and step % 1000 == 0:
-            torch.save({
-                "step": step,
-                "model_state_dict": model.state_dict(),
-                "config": config,
-                "stoi": stoi,
-                "itos": itos,
-            }, f"checkpoint_{step}.pt")
+            torch.save(
+                {
+                    "step": step,
+                    "model_state_dict": model.state_dict(),
+                    "config": config,
+                    **tokenizer_state,
+                },
+                out_dir / f"checkpoint_{step}.pt",
+            )
 
-    # --- save final checkpoint and loss log ---
-    torch.save({
-        "step": max_steps,
-        "model_state_dict": model.state_dict(),
-        "config": config,
-        "stoi": stoi,
-        "itos": itos,
-    }, "checkpoint_final.pt")
+    torch.save(
+        {
+            "step": max_steps,
+            "model_state_dict": model.state_dict(),
+            "config": config,
+            **tokenizer_state,
+        },
+        out_dir / "checkpoint_final.pt",
+    )
 
-    with open("loss_log.json", "w") as f:
+    with (out_dir / "loss_log.json").open("w", encoding="utf-8") as f:
         json.dump(loss_log, f)
 
-    return model, stoi, itos
+    return model, tokenizer
 
 
 if __name__ == "__main__":
-    import sys
-    data_path = sys.argv[1] if len(sys.argv) > 1 else "./data/shakespeare.txt"
-    train(data_path, batch_size=16, n_layer=3, n_head=4, n_embd=112, block_size=256)
+    parser = argparse.ArgumentParser(description="Train a GPT model from scratch")
+    parser.add_argument("data_path", nargs="?", default="./data/shakespeare.txt")
+    parser.add_argument("--max-steps", type=int, default=5000)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--n-layer", type=int, default=6)
+    parser.add_argument("--n-head", type=int, default=6)
+    parser.add_argument("--n-embd", type=int, default=384)
+    parser.add_argument("--block-size", type=int, default=256)
+    parser.add_argument("--output-dir", default=".")
+    parser.add_argument("--tokenizer", default=None)
+    args = parser.parse_args()
+    train(
+        args.data_path,
+        max_steps=args.max_steps,
+        batch_size=args.batch_size,
+        n_layer=args.n_layer,
+        n_head=args.n_head,
+        n_embd=args.n_embd,
+        block_size=args.block_size,
+        output_dir=args.output_dir,
+        tokenizer_path=args.tokenizer,
+    )
