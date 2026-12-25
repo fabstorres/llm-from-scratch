@@ -1,6 +1,6 @@
 ---
 name: verify-llm-from-scratch
-description: "Verify the llm-from-scratch Python CLI pipeline (BPE preprocessing, GPT training, and text generation) end to end with isolated fixtures and proof artifacts. Use before submitting PRs or after changing tokenizer.py, preprocess.py, model.py, train.py, or generate.py."
+description: "Verify the llm-from-scratch Python CLI pipeline (BPE and tiktoken preprocessing, GPT training, and text generation) end to end with isolated fixtures and proof artifacts. Use before submitting PRs or after changing tokenizer.py, preprocess.py, model.py, train.py, or generate.py."
 ---
 
 # Verify llm-from-scratch
@@ -15,7 +15,7 @@ Ensure dependencies are synced once from the repo root:
 uv sync
 ```
 
-Ready state: `uv run python -c "import torch, tokenizers, pyarrow, numpy"` exits `0`. Each verification run uses an isolated disposable directory `/tmp/llm-verify-<run_id>` so concurrent runs never touch `data/openwebtext*`, `model-01/`, `model-02/`, `model-03/`, or `model-04/`.
+Ready state: `uv run python -c "import torch, tokenizers, tiktoken, pyarrow, numpy"` exits `0`. Each verification run uses an isolated disposable directory `/tmp/llm-verify-<run_id>` so concurrent runs never touch `data/openwebtext*` or `model-01/` through `model-05/`.
 
 ## Doctor
 
@@ -35,9 +35,9 @@ It checks:
 
 Read [features/README.md](features/README.md) first, then follow the matching feature file:
 
-- [features/preprocess-bpe.md](features/preprocess-bpe.md) — train a BPE tokenizer from Parquet and serialize `.bin`, `.bin.json`, and `.tokenizer.json`
-- [features/train-gpt.md](features/train-gpt.md) — train a GPT model on both `.bin` (BPE) and `.txt` (char) inputs into an isolated `--output-dir`
-- [features/generate-text.md](features/generate-text.md) — generate text from both new BPE checkpoints and legacy character checkpoints
+- [features/preprocess-bpe.md](features/preprocess-bpe.md) — train a BPE tokenizer or use `tiktoken` from Parquet and serialize `.bin` + `.bin.json`
+- [features/train-gpt.md](features/train-gpt.md) — train a GPT model on BPE `.bin`, `tiktoken` `.bin`/`.txt`, legacy char `.bin`, and char `.txt` inputs into an isolated `--output-dir`
+- [features/generate-text.md](features/generate-text.md) — generate text from BPE, `tiktoken`, and legacy character checkpoints
 
 Or execute the full end-to-end smoke drive with the bundled helper:
 
@@ -72,5 +72,5 @@ Never kill processes by name, never delete `data/` or `model-0*`, and never dele
 
 - `.cursor/skills/verify-llm-from-scratch/scripts/verify.sh` (executable)
   - `verify.sh doctor` — read-only environment and repo health check
-  - `verify.sh drive --evidence-dir <dir>` — runs isolated end-to-end BPE preprocessing, short GPT training (both BPE `.bin` and Shakespeare `.txt`), BPE generation, legacy checkpoint generation (if present), writes transcript into `<dir>`, and cleans up its scratch directory
+  - `verify.sh drive --evidence-dir <dir>` — runs isolated end-to-end BPE and `tiktoken` preprocessing, short GPT training across BPE/`tiktoken`/legacy-char/char paths, deterministic generation, CLI error guards, and local checkpoint checks (`model-03`–`model-05` if present), writes transcript into `<dir>`, and cleans up its scratch directory
   - `verify.sh cleanup <scratch_dir>` — removes a `/tmp/llm-verify-*` scratch directory

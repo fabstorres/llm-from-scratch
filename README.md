@@ -2,11 +2,11 @@
 
 > **Original work and attribution:** This repository began with the workshop created by [Angelos Perivolaropoulos](https://github.com/angelos-p) in [`angelos-p/llm-from-scratch`](https://github.com/angelos-p/llm-from-scratch). It was detached from the fork network because my work increasingly diverged through additional model experiments, analysis, and large-dataset tooling—not to erase the project’s origin or attribution.
 
-This repository documents my progression from the original Shakespeare workshop model toward training small GPT models on larger datasets. It contains the original workshop material, a runnable reference implementation, four training runs, and the BPE preprocessing pipeline developed for OpenWebText.
+This repository documents my progression from the original Shakespeare workshop model toward training small GPT models on larger datasets. It contains the original workshop material, a runnable reference implementation, five training runs, and the BPE / `tiktoken` preprocessing pipeline developed for OpenWebText.
 
 ## Experiment Progression
 
-All four completed experiments use the same decoder-only GPT implementation and were trained for 5,000 optimizer steps. The runs differ in model capacity, dataset, tokenizer/vocabulary size, and batch size.
+All five completed experiments use the same decoder-only GPT implementation and were trained for 5,000 optimizer steps. The runs differ in model capacity, dataset, tokenizer/vocabulary size, and batch size.
 
 | Run | Dataset | Tokenizer / Vocab | Architecture | Batch | Parameters | Best recorded validation loss | Result |
 |-----|---------|------------------:|--------------|------:|-----------:|------------------------------:|--------|
@@ -14,10 +14,11 @@ All four completed experiments use the same decoder-only GPT implementation and 
 | **model-02** | Shakespeare | Char (65) | 3 layers, 4 heads, width 112 | 64 | 492,128 | 1.7436 at step 4,900 | Continued generalization through the run |
 | **model-03** | OpenWebText | Char (30,993) | 3 layers, 4 heads, width 112 | 16 | 3,956,064 | 2.3595 at step 4,400 | Large improvement followed by a late plateau |
 | **model-04** | OpenWebText | Byte-level BPE (10,000) | 6 layers, 6 heads, width 384 | 16 | 14,585,856 | 5.9770 at step 4,800 | Steady drop through the run; English words and punctuation, no sentence-level coherence yet |
+| **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, still undertrained at 5K steps |
 
-Validation is evaluated every 100 steps, so the table reports the best **recorded** validation value rather than a continuously observed minimum. Loss values across different tokenizers (characters vs. 10K BPE subwords) are not directly comparable because each BPE token predicts ~3.82 characters at once from a 10,000-token vocabulary.
+Validation is evaluated every 100 steps, so the table reports the best **recorded** validation value rather than a continuously observed minimum. Loss values across different tokenizers (characters vs. 10K BPE vs. 50,257 GPT-2 `tiktoken`) are not directly comparable because larger vocabularies predict longer subword chunks per token (~3.82 chars/tok for 10K BPE, ~4.36 chars/tok for GPT-2 `tiktoken`).
 
-The experiment artifacts live locally under `model-01/`, `model-02/`, `model-03/`, and `model-04/`. Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), and the `model-04` run summary is saved in [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp).
+The experiment artifacts live locally under `model-01/` through `model-05/`. Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), while `model-04` and `model-05` summaries live under [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp) and [`docs/feature/tiktoken-gpt2/model-05-results.webp`](docs/feature/tiktoken-gpt2/model-05-results.webp).
 
 ### Model 01: The Original Workshop Model
 
@@ -120,7 +121,7 @@ Model-04 replaces the raw 30,993-character vocabulary with a **10,000-token byte
 
 ```text
 Dataset:       locally prepared OpenWebText (10K BPE, 9.80B tokens)
-Vocabulary:    10,000 byte-level BPE tokens (+ <|endoftext|> doc boundary)
+Vocabulary:    10,000 byte-level BPE tokens (including <|endoftext|> doc boundary)
 Architecture:  6 layers / 6 heads / 384 embedding dimensions
 Context:       256 tokens (~978 characters effective context)
 Batch size:    16
@@ -130,11 +131,29 @@ Steps:         5,000 (~5m 34s on RTX 3060 Ti)
 
 Encoding all 7.61M OpenWebText documents with the 10K BPE tokenizer shrank the binary dataset from **37.4B characters (74.8 GB)** to **9.80B tokens (~19.6 GB)** — a **3.82× compression ratio** — while inserting `<|endoftext|>` between documents.
 
-Validation loss fell steadily from **9.3662 at initialization to 5.9770 at step 4,800** (`5.9927` at step 4,900) with no overfitting. Because 5,000 steps at batch size 16 only covers 20.5M tokens (~0.2% of OpenWebText), the model is still clearly undertrained and descending at the end of the run. Note that `preprocess.py` now writes BPE `.bin` files only, while `train.py` still loads legacy character `.bin` files such as `data/openwebtext.bin`.
+Validation loss fell steadily from **9.3662 at initialization to 5.9770 at step 4,800** (`5.9927` at step 4,900) with no overfitting. Because 5,000 steps at batch size 16 only covers 20.5M tokens (~0.2% of OpenWebText), the model is still clearly undertrained and descending at the end of the run. Note that `preprocess.py` now writes BPE or `tiktoken` `.bin` files, while `train.py` still loads legacy character `.bin` files such as `data/openwebtext.bin`.
 
-### Model 05: Planned Next Steps
+### Model 05: GPT-2 `tiktoken` (50,257 Vocab) at 6L/6H/384D
 
-Next, I plan to swap in the standard GPT-2 tokenizer (`tiktoken`, 50,257 vocab) and add scaling techniques (`bf16` mixed precision, gradient accumulation, and GPT-2 initialization) using model-04 as the baseline milestone.
+Model-05 swaps out the custom 10K BPE tokenizer for OpenAI's standard **GPT-2 `tiktoken` encoding (`50,257` tokens)** while keeping the exact same `6L / 6H / 384D` transformer body, context length, batch size, and 5,000-step budget as Model-04:
+
+```text
+Dataset:       locally prepared OpenWebText (tiktoken gpt2, 8.59B tokens)
+Vocabulary:    50,257 GPT-2 BPE tokens (including <|endoftext|> = ID 50256)
+Architecture:  6 layers / 6 heads / 384 embedding dimensions
+Context:       256 tokens (~1,115 characters effective context)
+Batch size:    16
+Parameters:    30,044,544 (64.2% token embeddings / 35.4% transformer blocks)
+Steps:         5,000 (~10m 41s on RTX 3060 Ti, ~4.6 GiB PyTorch reserved VRAM)
+```
+
+Encoding all 7.61M OpenWebText documents with `tiktoken` (`encode_ordinary_batch`) finished in **17m 05s** and produced **8,589,485,105 tokens (~17.18 GB)** — a **4.36× compression ratio** over raw characters (and 12.3% fewer tokens than Model-04's 10K BPE).
+
+Validation loss dropped from **10.9886 at initialization to 6.1052 at step 4,700** (`6.1547` at step 4,900) with no overfitting. Even with a 5× larger prediction vocabulary, best recorded validation loss landed only `+0.13` nats above Model-04 (`6.1052` vs. `5.9770`; `+0.16` at step 4,900) while covering ~14% more text per token, producing visibly cleaner English phrasing and news-style quotation structure — though 5,000 steps (20.48M tokens, ~0.24% of OpenWebText) still leaves the 30M model heavily undertrained.
+
+### Model 06: Planned Next Steps
+
+Next scaling steps on top of the GPT-2 `tiktoken` baseline: `bfloat16` mixed precision + TF32 matmuls, gradient accumulation to decouple effective batch size from 8 GB VRAM, GPT-2 residual weight initialization, and longer token budgets.
 
 ## Requirements
 
@@ -193,28 +212,25 @@ uv run python generate.py checkpoint_final.pt \
 
 ## Current Data Pipeline
 
-Plain-text files are loaded into memory and tokenized directly (character-level by default, or BPE when `--tokenizer` is passed). Paths ending in `.bin` use the memory-mapped dataset loader and require adjacent metadata at `<dataset>.bin.json` (supporting both new BPE `.bin` files with a `.tokenizer.json` sidecar and legacy character `.bin` files).
+Plain-text files are loaded into memory and tokenized directly (character-level by default, or BPE / `tiktoken` when `--tokenizer` or `--tiktoken` is passed). Paths ending in `.bin` use the memory-mapped dataset loader and require adjacent metadata at `<dataset>.bin.json` (supporting custom BPE `.bin` files, `tiktoken` `.bin` files, and legacy character `.bin` files).
 
 For a folder of Parquet files containing a `text` column:
 
 ```bash
+# Train a 10K byte-level BPE tokenizer and pack OpenWebText
 uv run python preprocess.py data/openwebtext --output data/openwebtext_bpe10k.bin --vocab-size 10000
 uv run python train.py data/openwebtext_bpe10k.bin --output-dir model-04
-```
 
-Preprocessing writes:
-
-```text
-data/openwebtext_bpe10k.bin
-data/openwebtext_bpe10k.bin.json
-data/openwebtext_bpe10k.tokenizer.json
+# Or pack directly with OpenAI's GPT-2 tiktoken encoding (50,257 vocab)
+uv run python preprocess.py data/openwebtext --output data/openwebtext_gpt2.bin --tiktoken gpt2
+uv run python train.py data/openwebtext_gpt2.bin --output-dir model-05
 ```
 
 OpenWebText, generated `.bin` files, checkpoints, loss logs, plots, and model artifacts are intentionally excluded from Git and must be downloaded or generated locally.
 
 ## Tokenization
 
-[`tokenizer.py`](tokenizer.py) provides both `BPETokenizer` (byte-level BPE with GPT-2 regex pre-tokenization and `<|endoftext|>` document boundaries via `tokenizers`) and `CharTokenizer` for plain-text Shakespeare runs and backwards compatibility with earlier model-01 through model-03 checkpoints. Checkpoints embed their tokenizer state so [`generate.py`](generate.py) can decode both BPE and legacy character checkpoints automatically.
+[`tokenizer.py`](tokenizer.py) provides `BPETokenizer` (custom byte-level BPE via `tokenizers<1.0`), `TiktokenTokenizer` (OpenAI `tiktoken` encodings such as `gpt2`, `50,257` vocab, with `<|endoftext|>` document boundaries), and `CharTokenizer` for plain-text Shakespeare runs and backwards compatibility with earlier model-01 through model-03 checkpoints. Checkpoints embed their tokenizer metadata so [`generate.py`](generate.py) decodes all three formats automatically. Set `TIKTOKEN_CACHE_DIR=~/.cache/tiktoken` if you want `tiktoken` encodings cached across reboots (by default `tiktoken` caches under `/tmp`).
 
 ## Workshop: Build It Step by Step
 

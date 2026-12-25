@@ -18,7 +18,7 @@ run_doctor() {
 import sys, numpy, pyarrow, tiktoken, tokenizers, torch, tqdm
 from train import get_device
 assert sys.version_info >= (3, 12), f"Python 3.12+ required, found {sys.version}"
-print("python deps OK | python:", sys.version.split()[0], "| tokenizers:", tokenizers.__version__, "| torch:", torch.__version__, "| device:", get_device())
+print("python deps OK | python:", sys.version.split()[0], "| tokenizers:", tokenizers.__version__, "| tiktoken:", tiktoken.__version__, "| torch:", torch.__version__, "| device:", get_device())
 '
 }
 
@@ -92,11 +92,30 @@ PY
     echo "=== feature: preprocess-bpe (reuse tokenizer) ==="
     uv run python preprocess.py "$scratch_dir/parquet" --output "$scratch_dir/sample_reuse.bin" --tokenizer "$scratch_dir/sample.tokenizer.json"
 
+    echo "=== feature: preprocess-bpe (tiktoken gpt2 pack) ==="
+    uv run python preprocess.py "$scratch_dir/parquet" --output "$scratch_dir/sample_gpt2.bin" --tiktoken gpt2
+
+    echo "=== feature: preprocess-bpe (CLI guards) ==="
+    if uv run python preprocess.py "$scratch_dir/parquet" --output "$scratch_dir/bad.bin" --tiktoken cl100k_base >/dev/null 2>&1; then
+      echo "Expected cl100k_base to fail uint16 guard" >&2
+      exit 1
+    fi
+    test ! -e "$scratch_dir/bad.bin"
+    if uv run python preprocess.py "$scratch_dir/parquet" --output "$scratch_dir/empty_tik.bin" --tiktoken "" >/dev/null 2>&1; then
+      echo "Expected empty --tiktoken to fail" >&2
+      exit 1
+    fi
+    if uv run python preprocess.py "$scratch_dir/parquet" --output "$scratch_dir/both.bin" --tokenizer "$scratch_dir/sample.tokenizer.json" --tiktoken gpt2 >/dev/null 2>&1; then
+      echo "Expected --tokenizer + --tiktoken to fail" >&2
+      exit 1
+    fi
+    echo "preprocess CLI guards OK (cl100k_base uint16, empty --tiktoken, mutual exclusion)"
+
     echo "=== feature: preprocess-bpe (verify artifacts + roundtrip) ==="
     uv run python - "$scratch_dir" <<'PY'
 import json, sys
 from pathlib import Path
-from tokenizer import BPETokenizer
+from tokenizer import BPETokenizer, TiktokenTokenizer
 
 d = Path(sys.argv[1])
 meta = json.loads((d / "sample.bin.json").read_text(encoding="utf-8"))
@@ -110,11 +129,37 @@ assert b1 > 0 and b1 % 2 == 0 and b1 == b2, (b1, b2)
 tok = BPETokenizer.load(d / "sample.tokenizer.json")
 probe = "To be, or not to be:\nThat is the question — café!"
 assert tok.decode(tok.encode(probe)) == probe
-print(f"preprocess-bpe verified: vocab={tok.vocab_size}, tokens={b1 // 2}")
+
+gpt2_meta = json.loads((d / "sample_gpt2.bin.json").read_text(encoding="utf-8"))
+assert gpt2_meta["dtype"] == "uint16", gpt2_meta
+assert gpt2_meta["tokenizer_type"] == "tiktoken", gpt2_meta
+assert gpt2_meta["encoding_name"] == "gpt2", gpt2_meta
+assert gpt2_meta["vocab_size"] == 50257, gpt2_meta
+b_gpt2 = (d / "sample_gpt2.bin").stat().st_size
+assert b_gpt2 > 0 and b_gpt2 % 2 == 0
+assert not (d / "sample_gpt2.tokenizer.json").exists()
+
+t_gpt2 = TiktokenTokenizer("gpt2")
+assert t_gpt2.decode(t_gpt2.encode(probe)) == probe
+print(f"preprocess verified: bpe_tokens={b1 // 2}, gpt2_tokens={b_gpt2 // 2}")
 PY
+
+    echo "=== feature: train-gpt (CLI guards) ==="
+    if uv run python train.py "$scratch_dir/sample_gpt2.bin" --tiktoken gpt2 --output-dir "$scratch_dir/rejected-dir" --max-steps 1 >/dev/null 2>&1; then
+      echo "Expected .bin + --tiktoken to fail" >&2
+      exit 1
+    fi
+    test ! -e "$scratch_dir/rejected-dir"
+    echo "train CLI guard OK (.bin + --tiktoken rejected before mkdir)"
 
     echo "=== feature: train-gpt (BPE .bin) ==="
     uv run python train.py "$scratch_dir/sample.bin" --output-dir "$scratch_dir/run-bpe" --max-steps 5 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+
+    echo "=== feature: train-gpt (tiktoken gpt2 .bin) ==="
+    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-gpt2" --max-steps 3 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+
+    echo "=== feature: train-gpt (tiktoken gpt2 .txt) ==="
+    uv run python train.py data/shakespeare.txt --tiktoken gpt2 --output-dir "$scratch_dir/run-gpt2-txt" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
 
     echo "=== feature: train-gpt (BPE .txt via --tokenizer) ==="
     uv run python train.py data/shakespeare.txt --tokenizer "$scratch_dir/sample.tokenizer.json" --output-dir "$scratch_dir/run-bpe-txt" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
@@ -139,6 +184,13 @@ assert bpe_log["steps"] == [0, 1, 2, 3, 4]
 assert len(bpe_log["train"]) == 5 and len(bpe_log["val"]) == 1
 assert all(math.isfinite(v) for v in bpe_log["train"] + bpe_log["val"])
 
+gpt2_ckpt = torch.load(d / "run-gpt2/checkpoint_final.pt", map_location="cpu", weights_only=False)
+assert gpt2_ckpt["tokenizer_type"] == "tiktoken" and gpt2_ckpt["encoding_name"] == "gpt2"
+assert gpt2_ckpt["config"].vocab_size == 50257
+
+gpt2_txt_ckpt = torch.load(d / "run-gpt2-txt/checkpoint_final.pt", map_location="cpu", weights_only=False)
+assert gpt2_txt_ckpt["tokenizer_type"] == "tiktoken" and gpt2_txt_ckpt["encoding_name"] == "gpt2"
+
 bpe_txt_ckpt = torch.load(d / "run-bpe-txt/checkpoint_final.pt", map_location="cpu", weights_only=False)
 assert bpe_txt_ckpt["tokenizer_type"] == "bpe"
 
@@ -147,7 +199,7 @@ assert legacy_ckpt["tokenizer_type"] == "char" and "stoi" in legacy_ckpt
 
 char_ckpt = torch.load(d / "run-char/checkpoint_final.pt", map_location="cpu", weights_only=False)
 assert char_ckpt["tokenizer_type"] == "char" and "stoi" in char_ckpt and "itos" in char_ckpt
-print("train-gpt verified: BPE .bin, BPE .txt, legacy char .bin, and char .txt OK")
+print("train-gpt verified: BPE, tiktoken gpt2, legacy char .bin, and char .txt OK")
 PY
 
     echo "=== feature: generate-text (BPE deterministic + prompt prefix) ==="
@@ -157,19 +209,28 @@ PY
     [[ "$out1" == "To be or not"* ]]
     echo "BPE output: $out1"
 
+    echo "=== feature: generate-text (tiktoken gpt2 deterministic + prompt prefix) ==="
+    g1="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --seed 42)"
+    g2="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --seed 42)"
+    test "$g1" = "$g2"
+    [[ "$g1" == "To be or not"* ]]
+    echo "Tiktoken output: $g1"
+
     echo "=== feature: generate-text (top_k > vocab_size guard) ==="
     out_tk="$(uv run python generate.py "$scratch_dir/run-char/checkpoint_final.pt" --prompt "To be" --max_new_tokens 10 --top_k 9999 --seed 7)"
     [[ "$out_tk" == "To be"* ]]
     echo "top_k guard output: $out_tk"
 
-    if [[ -f "model-03/checkpoint_final.pt" ]]; then
-      echo "=== feature: generate-text (legacy model-03 char checkpoint) ==="
-      out_legacy="$(uv run python generate.py model-03/checkpoint_final.pt --prompt "The " --max_new_tokens 20 --seed 42)"
-      [[ "$out_legacy" == "The "* ]]
-      echo "Legacy output: $out_legacy"
-    else
-      echo "=== feature: generate-text (legacy skipped: model-03/checkpoint_final.pt missing) ==="
-    fi
+    for ckpt_dir in model-03 model-04 model-05; do
+      if [[ -f "$ckpt_dir/checkpoint_final.pt" ]]; then
+        echo "=== feature: generate-text (local $ckpt_dir checkpoint) ==="
+        out_local="$(uv run python generate.py "$ckpt_dir/checkpoint_final.pt" --prompt "The " --max_new_tokens 12 --seed 42)"
+        [[ "$out_local" == "The "* ]]
+        echo "$ckpt_dir output: $out_local"
+      else
+        echo "=== feature: generate-text ($ckpt_dir skipped: checkpoint missing) ==="
+      fi
+    done
 
     echo "=== ALL VERIFICATION CHECKS PASSED ==="
   } 2>&1 | sed -E 's/^.*\r//' | tee "$transcript"
