@@ -33,6 +33,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 ## Features
 
-- [Preprocess Parquet with BPE](./preprocess-bpe.md) covers training a byte-level BPE tokenizer from Parquet files, writing `.bin` / `.bin.json` / `.tokenizer.json`, and reusing an existing tokenizer.
-- [Train GPT](./train-gpt.md) covers training on both BPE `.bin` datasets and plain `.txt` files, writing checkpoints and `loss_log.json` to `--output-dir`.
-- [Generate Text](./generate-text.md) covers sampling from both new BPE checkpoints and legacy character-level checkpoints.
+- [Preprocess Parquet with BPE or Tiktoken](./preprocess-bpe.md) covers training/reusing a byte-level BPE tokenizer or encoding with `--tiktoken gpt2`, writing `.bin` / `.bin.json`, and rejecting `>uint16` vocabs.
+- [Train GPT](./train-gpt.md) covers training on BPE `.bin`/`.txt`, `tiktoken` `.bin`/`.txt`, legacy char `.bin`, and plain `.txt` files into `--output-dir`.
+- [Generate Text](./generate-text.md) covers sampling from BPE, `tiktoken`, and legacy character-level checkpoints.
