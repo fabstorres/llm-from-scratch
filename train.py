@@ -9,7 +9,12 @@ from tqdm import tqdm
 
 from generate import generate
 from model import GPT, GPTConfig
-from tokenizer import BPETokenizer, CharTokenizer, serialize_tokenizer
+from tokenizer import (
+    BPETokenizer,
+    CharTokenizer,
+    TiktokenTokenizer,
+    serialize_tokenizer,
+)
 
 
 def load_data(filepath, block_size, batch_size, device, tokenizer=None):
@@ -47,7 +52,10 @@ def load_bin_data(filepath, block_size, batch_size, device):
     if metadata["dtype"] != "uint16":
         raise ValueError(f"Unsupported token dtype: {metadata['dtype']}")
 
-    if metadata.get("tokenizer_type") == "bpe":
+    tokenizer_type = metadata.get("tokenizer_type")
+    if tokenizer_type == "tiktoken":
+        tokenizer = TiktokenTokenizer(metadata["encoding_name"])
+    elif tokenizer_type == "bpe":
         tokenizer_ref = Path(metadata["tokenizer_file"])
         tokenizer_path = (
             tokenizer_ref
@@ -55,14 +63,15 @@ def load_bin_data(filepath, block_size, batch_size, device):
             else bin_path.parent / tokenizer_ref
         )
         tokenizer = BPETokenizer.load(tokenizer_path)
-        expected_vocab = metadata.get("vocab_size")
-        if expected_vocab is not None and tokenizer.vocab_size != expected_vocab:
-            raise ValueError(
-                f"Tokenizer vocab size ({tokenizer.vocab_size}) does not match "
-                f"metadata ({expected_vocab})"
-            )
     else:
         tokenizer = CharTokenizer.from_vocab(metadata["vocab"])
+
+    expected_vocab = metadata.get("vocab_size")
+    if expected_vocab is not None and tokenizer.vocab_size != expected_vocab:
+        raise ValueError(
+            f"Tokenizer vocab size ({tokenizer.vocab_size}) does not match "
+            f"metadata ({expected_vocab})"
+        )
 
     tokens = np.memmap(filepath, dtype=np.uint16, mode="r")
     print(f"Dataset: {len(tokens):,} tokens, vocab size: {tokenizer.vocab_size}")
@@ -115,26 +124,36 @@ def train(
     block_size=256,
     output_dir=".",
     tokenizer_path=None,
+    tiktoken_encoding=None,
 ):
+    if tokenizer_path is not None and tiktoken_encoding is not None:
+        raise ValueError("Specify either --tokenizer or --tiktoken, not both")
+
     device = get_device()
     print(f"Using device: {device}")
 
-    out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     if str(data_path).endswith(".bin"):
-        if tokenizer_path is not None:
+        if tokenizer_path is not None or tiktoken_encoding is not None:
             raise ValueError(
-                "--tokenizer cannot be used with .bin inputs; tokenizer metadata is read from <dataset>.bin.json"
+                "--tokenizer and --tiktoken cannot be used with .bin inputs; "
+                "tokenizer metadata is read from <dataset>.bin.json"
             )
         get_train_batch, get_val_batch, tokenizer = load_bin_data(
             data_path, block_size, batch_size, device
         )
     else:
-        custom_tokenizer = BPETokenizer.load(tokenizer_path) if tokenizer_path else None
+        if tiktoken_encoding is not None:
+            custom_tokenizer = TiktokenTokenizer(tiktoken_encoding)
+        elif tokenizer_path is not None:
+            custom_tokenizer = BPETokenizer.load(tokenizer_path)
+        else:
+            custom_tokenizer = None
         get_train_batch, get_val_batch, tokenizer = load_data(
             data_path, block_size, batch_size, device, tokenizer=custom_tokenizer
         )
+
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     config = GPTConfig(
         vocab_size=tokenizer.vocab_size,
@@ -240,6 +259,7 @@ if __name__ == "__main__":
     parser.add_argument("--block-size", type=int, default=256)
     parser.add_argument("--output-dir", default=".")
     parser.add_argument("--tokenizer", default=None)
+    parser.add_argument("--tiktoken", default=None)
     args = parser.parse_args()
     train(
         args.data_path,
@@ -251,4 +271,5 @@ if __name__ == "__main__":
         block_size=args.block_size,
         output_dir=args.output_dir,
         tokenizer_path=args.tokenizer,
+        tiktoken_encoding=args.tiktoken,
     )
