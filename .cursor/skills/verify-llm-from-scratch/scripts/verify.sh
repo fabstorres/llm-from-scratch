@@ -144,6 +144,33 @@ assert t_gpt2.decode(t_gpt2.encode(probe)) == probe
 print(f"preprocess verified: bpe_tokens={b1 // 2}, gpt2_tokens={b_gpt2 // 2}")
 PY
 
+    echo "=== feature: train-gpt (GPT-2 weight init invariants) ==="
+    uv run python - <<'PY'
+import math
+import torch
+from model import GPT, GPTConfig
+
+torch.manual_seed(0)
+cfg = GPTConfig(vocab_size=50257, block_size=256, n_layer=6, n_head=6, n_embd=384)
+m = GPT(cfg)
+assert m.transformer.wte.weight is m.lm_head.weight
+wte_std = m.transformer.wte.weight.std().item()
+wpe_std = m.transformer.wpe.weight.std().item()
+assert 0.018 < wte_std < 0.022, wte_std
+assert 0.018 < wpe_std < 0.022, wpe_std
+expected_proj_std = 0.02 / math.sqrt(2 * cfg.n_layer)
+proj_count = 0
+for name, param in m.named_parameters():
+    if name.endswith("c_proj.weight"):
+        proj_count += 1
+        s = param.std().item()
+        assert abs(s - expected_proj_std) / expected_proj_std < 0.15, (name, s, expected_proj_std)
+    elif name.endswith(".bias") and "ln_" not in name:
+        assert torch.all(param == 0), name
+assert proj_count == 2 * cfg.n_layer, proj_count
+print(f"GPT-2 init OK | wte_std={wte_std:.4f} | wpe_std={wpe_std:.4f} | c_proj_expected={expected_proj_std:.4f} ({proj_count} layers)")
+PY
+
     echo "=== feature: train-gpt (CLI guards) ==="
     if uv run python train.py "$scratch_dir/sample_gpt2.bin" --tiktoken gpt2 --output-dir "$scratch_dir/rejected-dir" --max-steps 1 >/dev/null 2>&1; then
       echo "Expected .bin + --tiktoken to fail" >&2
@@ -221,7 +248,7 @@ PY
     [[ "$out_tk" == "To be"* ]]
     echo "top_k guard output: $out_tk"
 
-    for ckpt_dir in model-03 model-04 model-05; do
+    for ckpt_dir in model-03 model-04 model-05 model-06; do
       if [[ -f "$ckpt_dir/checkpoint_final.pt" ]]; then
         echo "=== feature: generate-text (local $ckpt_dir checkpoint) ==="
         out_local="$(uv run python generate.py "$ckpt_dir/checkpoint_final.pt" --prompt "The " --max_new_tokens 12 --seed 42)"

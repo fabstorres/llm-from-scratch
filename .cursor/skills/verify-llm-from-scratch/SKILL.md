@@ -15,7 +15,7 @@ Ensure dependencies are synced once from the repo root:
 uv sync
 ```
 
-Ready state: `uv run python -c "import torch, tokenizers, tiktoken, pyarrow, numpy"` exits `0`. Each verification run uses an isolated disposable directory `/tmp/llm-verify-<run_id>` so concurrent runs never touch `data/openwebtext*` or `model-01/` through `model-05/`.
+Ready state: `uv run python -c "import torch, tokenizers, tiktoken, pyarrow, numpy"` exits `0`. Each verification run uses an isolated disposable directory `/tmp/llm-verify-<run_id>` so concurrent runs never touch `data/openwebtext*` or `model-01/` through `model-06/`.
 
 ## Doctor
 
@@ -72,5 +72,5 @@ Never kill processes by name, never delete `data/` or `model-0*`, and never dele
 
 - `.cursor/skills/verify-llm-from-scratch/scripts/verify.sh` (executable)
   - `verify.sh doctor` — read-only environment and repo health check
-  - `verify.sh drive --evidence-dir <dir>` — runs isolated end-to-end BPE and `tiktoken` preprocessing, short GPT training across BPE/`tiktoken`/legacy-char/char paths, deterministic generation, CLI error guards, and local checkpoint checks (`model-03`–`model-05` if present), writes transcript into `<dir>`, and cleans up its scratch directory
+  - `verify.sh drive --evidence-dir <dir>` — runs isolated end-to-end BPE and `tiktoken` preprocessing, GPT-2 weight init checks, short GPT training across BPE/`tiktoken`/legacy-char/char paths, deterministic generation, CLI error guards, and local checkpoint checks (`model-03`–`model-06` if present), writes transcript into `<dir>`, and cleans up its scratch directory
   - `verify.sh cleanup <scratch_dir>` — removes a `/tmp/llm-verify-*` scratch directory
