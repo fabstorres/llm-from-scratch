@@ -14,7 +14,7 @@ All six completed experiments use the same decoder-only GPT implementation and w
 | **model-02** | Shakespeare | Char (65) | 3 layers, 4 heads, width 112 | 64 | 492,128 | 1.7436 at step 4,900 | Continued generalization through the run |
 | **model-03** | OpenWebText | Char (30,993) | 3 layers, 4 heads, width 112 | 16 | 3,956,064 | 2.3595 at step 4,400 | Large improvement followed by a late plateau |
 | **model-04** | OpenWebText | Byte-level BPE (10,000) | 6 layers, 6 heads, width 384 | 16 | 14,585,856 | 5.9770 at step 4,800 | Steady drop through the run; English words and punctuation, no sentence-level coherence yet |
-| **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, held back by default `wpe` init and 5K token budget |
+| **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, held back by default `wpe` init and 5K-step budget |
 | **model-06** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 30,044,544 | 4.8664 at step 4,800 | Beats Model-05's 5K best by step 700; 3.45× lower perplexity (`129.9` vs `448.2`) and coherent multi-sentence paragraphs |
 
 Validation is evaluated every 100 steps, so the table reports the best **recorded** validation value rather than a continuously observed minimum. Loss values across different tokenizers (characters vs. 10K BPE vs. 50,257 GPT-2 `tiktoken`) are not directly comparable because larger vocabularies predict longer subword chunks per token (~3.82 chars/tok for 10K BPE, ~4.36 chars/tok for GPT-2 `tiktoken`).
@@ -160,7 +160,7 @@ Model-06 keeps **every single hyperparameter identical to Model-05** (`6L / 6H /
 - zero initialization on `nn.Linear` biases; and
 - residual output projection scaling `std = 0.02 / sqrt(2 * n_layer)` on every attention and MLP `c_proj.weight`.
 
-Previously, PyTorch initialized `wpe` with `std = 1.0` while weight tying overwrote `wte` with `lm_head`'s Kaiming `std ≈ 0.029`, leaving position noise **34× louder** than token identity at initialization (and still `19.0×` larger at step 5,000 in Model-05, accounting for 99.5% of input variance).
+Previously, PyTorch initialized `wpe` with `std = 1.0` while weight tying overwrote `wte` with `lm_head`'s Kaiming `std ≈ 0.029`, leaving position noise **34× louder** than token identity at initialization (and still `19.0×` larger across the full tables at step 5,000 in Model-05, accounting for ~99.7% of full-table embedding variance and ~99.5% of input variance on a validation batch).
 
 ```text
 Dataset:       locally prepared OpenWebText (tiktoken gpt2, 8.59B tokens)
