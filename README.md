@@ -2,11 +2,11 @@
 
 > **Original work and attribution:** This repository began with the workshop created by [Angelos Perivolaropoulos](https://github.com/angelos-p) in [`angelos-p/llm-from-scratch`](https://github.com/angelos-p/llm-from-scratch). It was detached from the fork network because my work increasingly diverged through additional model experiments, analysis, and large-dataset tooling—not to erase the project’s origin or attribution.
 
-This repository documents my progression from the original Shakespeare workshop model toward training small GPT models on larger datasets. It contains the original workshop material, a runnable reference implementation, five training runs, and the BPE / `tiktoken` preprocessing pipeline developed for OpenWebText.
+This repository documents my progression from the original Shakespeare workshop model toward training small GPT models on larger datasets. It contains the original workshop material, a runnable reference implementation, six training runs, and the BPE / `tiktoken` preprocessing pipeline developed for OpenWebText.
 
 ## Experiment Progression
 
-All five completed experiments use the same decoder-only GPT implementation and were trained for 5,000 optimizer steps. The runs differ in model capacity, dataset, tokenizer/vocabulary size, and batch size.
+All six completed experiments use the same decoder-only GPT implementation and were trained for 5,000 optimizer steps. The runs differ in model capacity, dataset, tokenizer/vocabulary size, batch size, and weight initialization.
 
 | Run | Dataset | Tokenizer / Vocab | Architecture | Batch | Parameters | Best recorded validation loss | Result |
 |-----|---------|------------------:|--------------|------:|-----------:|------------------------------:|--------|
@@ -14,11 +14,12 @@ All five completed experiments use the same decoder-only GPT implementation and 
 | **model-02** | Shakespeare | Char (65) | 3 layers, 4 heads, width 112 | 64 | 492,128 | 1.7436 at step 4,900 | Continued generalization through the run |
 | **model-03** | OpenWebText | Char (30,993) | 3 layers, 4 heads, width 112 | 16 | 3,956,064 | 2.3595 at step 4,400 | Large improvement followed by a late plateau |
 | **model-04** | OpenWebText | Byte-level BPE (10,000) | 6 layers, 6 heads, width 384 | 16 | 14,585,856 | 5.9770 at step 4,800 | Steady drop through the run; English words and punctuation, no sentence-level coherence yet |
-| **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, still undertrained at 5K steps |
+| **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, held back by default `wpe` init and 5K-step budget |
+| **model-06** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 30,044,544 | 4.8664 at step 4,800 | Beats Model-05's 5K best by step 700; 3.45× lower perplexity (`129.9` vs `448.2`) and coherent multi-sentence paragraphs |
 
 Validation is evaluated every 100 steps, so the table reports the best **recorded** validation value rather than a continuously observed minimum. Loss values across different tokenizers (characters vs. 10K BPE vs. 50,257 GPT-2 `tiktoken`) are not directly comparable because larger vocabularies predict longer subword chunks per token (~3.82 chars/tok for 10K BPE, ~4.36 chars/tok for GPT-2 `tiktoken`).
 
-The experiment artifacts live locally under `model-01/` through `model-05/`. Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), while `model-04` and `model-05` summaries live under [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp) and [`docs/feature/tiktoken-gpt2/model-05-results.webp`](docs/feature/tiktoken-gpt2/model-05-results.webp).
+The experiment artifacts live locally under `model-01/` through `model-06/`. Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), while `model-04` through `model-06` summaries live under [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp), [`docs/feature/tiktoken-gpt2/model-05-results.webp`](docs/feature/tiktoken-gpt2/model-05-results.webp), and [`docs/feature/gpt2-weight-init/model-06-results.webp`](docs/feature/gpt2-weight-init/model-06-results.webp).
 
 ### Model 01: The Original Workshop Model
 
@@ -151,9 +152,31 @@ Encoding all 7.61M OpenWebText documents with `tiktoken` (`encode_ordinary_batch
 
 Validation loss dropped from **10.9886 at initialization to 6.1052 at step 4,700** (`6.1547` at step 4,900) with no overfitting. Even with a 5× larger prediction vocabulary, best recorded validation loss landed only `+0.13` nats above Model-04 (`6.1052` vs. `5.9770`; `+0.16` at step 4,900) while covering ~14% more text per token, producing visibly cleaner English phrasing and news-style quotation structure — though 5,000 steps (20.48M tokens, ~0.24% of OpenWebText) still leaves the 30M model heavily undertrained.
 
-### Model 06: Planned Next Steps
+### Model 06: GPT-2 Weight Initialization A/B Test
 
-Next scaling steps on top of the GPT-2 `tiktoken` baseline: `bfloat16` mixed precision + TF32 matmuls, gradient accumulation to decouple effective batch size from 8 GB VRAM, GPT-2 residual weight initialization, and longer token budgets.
+Model-06 keeps **every single hyperparameter identical to Model-05** (`6L / 6H / 384D`, `tiktoken` GPT-2 `50,257` vocab, `block_size=256`, `batch_size=16`, `5,000` steps, `data/openwebtext_gpt2.bin`) and changes only weight initialization in [`model.py`](model.py) to match Section 2.3 of the GPT-2 paper:
+
+- `N(0, 0.02)` on all `nn.Linear` and `nn.Embedding` weights (including `wpe` and tied `wte`/`lm_head`);
+- zero initialization on `nn.Linear` biases; and
+- residual output projection scaling `std = 0.02 / sqrt(2 * n_layer)` on every attention and MLP `c_proj.weight`.
+
+Previously, PyTorch initialized `wpe` with `std = 1.0` while weight tying overwrote `wte` with `lm_head`'s Kaiming `std ≈ 0.029`, leaving position noise **34× louder** than token identity at initialization (and still `19.0×` larger across the full tables at step 5,000 in Model-05, accounting for ~99.7% of full-table embedding variance and ~99.5% of input variance on a validation batch).
+
+```text
+Dataset:       locally prepared OpenWebText (tiktoken gpt2, 8.59B tokens)
+Vocabulary:    50,257 GPT-2 BPE tokens (including <|endoftext|> = ID 50256)
+Architecture:  6 layers / 6 heads / 384 embedding dimensions (GPT-2 weight init)
+Context:       256 tokens (~1,115 characters effective context)
+Batch size:    16
+Parameters:    30,044,544 (unchanged)
+Steps:         5,000 (~10m 44s on RTX 3060 Ti)
+```
+
+Fixing initialization alone dropped best recorded validation loss from **6.1052** (Model-05, step 4,700) to **4.8664** at step 4,800 (`4.9323` at step 4,900) — a **`-1.24` nat improvement** (**3.45× lower perplexity**, `129.9` vs. `448.2`; `1.61` vs. `2.02` bits/char). Model-06 surpassed Model-05's entire 5,000-step best by **step 700** (`6.0099`), balanced trained embedding scales (`wpe/wte` ratio `0.78×` vs. `19.0×`), and shifted generated text from word fragments into coherent multi-sentence paragraphs while still seeing only 20.48M tokens (~0.24% of OpenWebText).
+
+### Model 07: Planned Next Steps
+
+Next scaling steps on top of the GPT-2 init baseline: `bfloat16` mixed precision + TF32 matmuls, gradient accumulation to decouple effective batch size from 8 GB VRAM, configurable checkpoint/eval intervals, and longer token budgets (200M–600M tokens).
 
 ## Requirements
 

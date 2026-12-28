@@ -4,6 +4,7 @@ Trains the decoder-only GPT model from `model.py` on either a memory-mapped `.bi
 
 ## Sub-features
 
+- `train-gpt2-init`: Confirm `GPT` applies GPT-2 weight initialization (`N(0, 0.02)` for linear/embedding weights including `wpe`, zero biases, and `0.02 / sqrt(2 * n_layer)` on residual `c_proj` weights while preserving `wte`/`lm_head` tying).
 - `train-bpe-bin`: Train GPT on a BPE `.bin` + `.bin.json` dataset and save a self-contained BPE checkpoint.
 - `train-tiktoken-bin`: Train GPT on a `tiktoken` `.bin` + `.bin.json` dataset and save a checkpoint with `tokenizer_type == "tiktoken"` and `encoding_name == "gpt2"`.
 - `train-tiktoken-txt`: Train GPT on plain-text `data/shakespeare.txt` with `--tiktoken gpt2`.
