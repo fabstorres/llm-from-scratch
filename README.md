@@ -187,7 +187,7 @@ Checkpoints:   25 files (checkpoint_1000.pt .. checkpoint_24000.pt + checkpoint_
 
 Best recorded validation loss dropped from **4.8664** (5K run, step 4,800) to **4.1087** at step 24,600 (`4.1777` at step 24,900; last-100-step mean training loss `4.1470`) — a **`-0.76` nat improvement** (**2.13× lower perplexity**, `60.9` vs. `129.9`; `1.36` vs. `1.61` bits/char) with no sign of overfitting.
 
-Evaluating the saved `.pt` checkpoints on the same fixed-seed validation sample (**100 batches / 409,600 tokens** from the OpenWebText validation split) directly compares the 5K and 25K runs across checkpoints:
+Evaluating the saved `.pt` checkpoints on the same fixed-seed validation sample (**100 batches × `batch_size=16` × `block_size=256` = 409,600 tokens**, sampled from the last 10% validation split via `np.random.default_rng(12345).integers(int(0.9 * len(tokens)), len(tokens) - 256, size=(100, 16))`; BPC uses the exact OpenWebText corpus ratio `4.357` chars/tok = `37,424,840,511 / 8,589,485,105`) directly compares the 5K and 25K runs across checkpoints:
 
 | Checkpoint | Tokens seen | Fixed val loss | Δ vs. prior 5K | Perplexity | BPC | `wpe / wte` | Weight L2 norm |
 |------------|------------:|---------------:|---------------:|-----------:|----:|------------:|---------------:|
@@ -206,7 +206,7 @@ Key takeaways from the checkpoint comparison:
 
 - **Cosine LR schedule effect (steps 1K–5K):** Because `get_lr` decays cosine over `max_steps`, the 5K run anneals LR early (`1.89e-4` at step 4,000) while the 25K run stays near peak LR (`9.47e-4` at step 4,000; `9.17e-4` at step 5,000). On the fixed validation set, the 25K run tracks slightly behind at matched early steps (`5.8122` at 1K, `5.4278` at 2K, `5.2080` at 3K, `5.0594` at 4K — peaking `+0.0713` nats above 5K at 4K) and finishes step 5,000 marginally behind (`4.9207` vs. `4.9029`), before overtaking 5K's best logged val at **step 5,200** (`4.8591`) and pulling away by **`-0.72` nats** (`2.05×` lower fixed-val perplexity) by step 25,000.
 - **Smooth power-law diminishing returns:** Each additional 5,000-step (+20.5M token) block yields `-0.3756`, `-0.1899`, `-0.1143`, and `-0.0547` nats on the fixed validation set — still descending cleanly at 25K steps (~1/6th of a ~600M-token Chinchilla budget for 30M parameters).
-- **Stable embedding balance:** The `wpe / wte` standard-deviation ratio stays locked between `0.78×` and `0.81×` all the way through step 25,000 (`0.79×` final), confirming GPT-2 initialization remains well-conditioned at 5× longer training.
+- **Stable embedding balance:** After settling from `0.72×` at step 1,000, the `wpe / wte` standard-deviation ratio stays locked between `0.78×` and `0.81×` from step 2,000 all the way through step 25,000 (`0.79×` final), confirming GPT-2 initialization remains well-conditioned at 5× longer training.
 
 See [`docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp`](docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp) for loss curves, matched-step LR zoom, checkpoint metrics, and side-by-side CLI generation samples.
 
