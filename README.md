@@ -6,20 +6,21 @@ This repository documents my progression from the original Shakespeare workshop 
 
 ## Experiment Progression
 
-All six completed experiments use the same decoder-only GPT implementation and were trained for 5,000 optimizer steps. The runs differ in model capacity, dataset, tokenizer/vocabulary size, batch size, and weight initialization.
+All six baseline experiments use the same decoder-only GPT implementation and were trained for 5,000 optimizer steps, with Model-06 also retrained to 25,000 steps (`model-06-25k`) holding every other hyperparameter fixed. The runs differ in model capacity, dataset, tokenizer/vocabulary size, batch size, weight initialization, and step budget.
 
-| Run | Dataset | Tokenizer / Vocab | Architecture | Batch | Parameters | Best recorded validation loss | Result |
-|-----|---------|------------------:|--------------|------:|-----------:|------------------------------:|--------|
-| **model-01** | Shakespeare | Char (65) | 6 layers, 6 heads, width 384 | 64 | 10,770,816 | 1.5748 at step 1,400 | Strong overfitting after the minimum |
-| **model-02** | Shakespeare | Char (65) | 3 layers, 4 heads, width 112 | 64 | 492,128 | 1.7436 at step 4,900 | Continued generalization through the run |
-| **model-03** | OpenWebText | Char (30,993) | 3 layers, 4 heads, width 112 | 16 | 3,956,064 | 2.3595 at step 4,400 | Large improvement followed by a late plateau |
-| **model-04** | OpenWebText | Byte-level BPE (10,000) | 6 layers, 6 heads, width 384 | 16 | 14,585,856 | 5.9770 at step 4,800 | Steady drop through the run; English words and punctuation, no sentence-level coherence yet |
-| **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, held back by default `wpe` init and 5K-step budget |
-| **model-06** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 30,044,544 | 4.8664 at step 4,800 | Beats Model-05's 5K best by step 700; 3.45× lower perplexity (`129.9` vs `448.2`) and coherent multi-sentence paragraphs |
+| Run | Dataset | Tokenizer / Vocab | Architecture | Batch | Steps | Parameters | Best recorded validation loss | Result |
+|-----|---------|------------------:|--------------|------:|------:|-----------:|------------------------------:|--------|
+| **model-01** | Shakespeare | Char (65) | 6 layers, 6 heads, width 384 | 64 | 5,000 | 10,770,816 | 1.5748 at step 1,400 | Strong overfitting after the minimum |
+| **model-02** | Shakespeare | Char (65) | 3 layers, 4 heads, width 112 | 64 | 5,000 | 492,128 | 1.7436 at step 4,900 | Continued generalization through the run |
+| **model-03** | OpenWebText | Char (30,993) | 3 layers, 4 heads, width 112 | 16 | 5,000 | 3,956,064 | 2.3595 at step 4,400 | Large improvement followed by a late plateau |
+| **model-04** | OpenWebText | Byte-level BPE (10,000) | 6 layers, 6 heads, width 384 | 16 | 5,000 | 14,585,856 | 5.9770 at step 4,800 | Steady drop through the run; English words and punctuation, no sentence-level coherence yet |
+| **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 5,000 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, held back by default `wpe` init and 5K-step budget |
+| **model-06** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 5,000 | 30,044,544 | 4.8664 at step 4,800 | Beats Model-05's 5K best by step 700; 3.45× lower perplexity (`129.9` vs `448.2`) and coherent multi-sentence paragraphs |
+| **model-06 (25K)** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 25,000 | 30,044,544 | 4.1087 at step 24,600 | Pure `--max-steps 25000` retrain; beats 5K best at step 5,200, cuts perplexity 2.13× (`60.9` vs `129.9`), still descending with no overfitting |
 
 Validation is evaluated every 100 steps, so the table reports the best **recorded** validation value rather than a continuously observed minimum. Loss values across different tokenizers (characters vs. 10K BPE vs. 50,257 GPT-2 `tiktoken`) are not directly comparable because larger vocabularies predict longer subword chunks per token (~3.82 chars/tok for 10K BPE, ~4.36 chars/tok for GPT-2 `tiktoken`).
 
-The experiment artifacts live locally under `model-01/` through `model-06/`. Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), while `model-04` through `model-06` summaries live under [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp), [`docs/feature/tiktoken-gpt2/model-05-results.webp`](docs/feature/tiktoken-gpt2/model-05-results.webp), and [`docs/feature/gpt2-weight-init/model-06-results.webp`](docs/feature/gpt2-weight-init/model-06-results.webp).
+The experiment artifacts live locally under `model-01/` through `model-06/` and `model-06-25k/`. Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), while `model-04` through `model-06` (including the 25K retrain) summaries live under [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp), [`docs/feature/tiktoken-gpt2/model-05-results.webp`](docs/feature/tiktoken-gpt2/model-05-results.webp), [`docs/feature/gpt2-weight-init/model-06-results.webp`](docs/feature/gpt2-weight-init/model-06-results.webp), and [`docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp`](docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp).
 
 ### Model 01: The Original Workshop Model
 
@@ -173,6 +174,41 @@ Steps:         5,000 (~10m 44s on RTX 3060 Ti)
 ```
 
 Fixing initialization alone dropped best recorded validation loss from **6.1052** (Model-05, step 4,700) to **4.8664** at step 4,800 (`4.9323` at step 4,900) — a **`-1.24` nat improvement** (**3.45× lower perplexity**, `129.9` vs. `448.2`; `1.61` vs. `2.02` bits/char). Model-06 surpassed Model-05's entire 5,000-step best by **step 700** (`6.0099`), balanced trained embedding scales (`wpe/wte` ratio `0.78×` vs. `19.0×`), and shifted generated text from word fragments into coherent multi-sentence paragraphs while still seeing only 20.48M tokens (~0.24% of OpenWebText).
+
+#### Model 06 Extended Retrain: 5K → 25K Steps
+
+To isolate step budget from every other variable, Model-06 was retrained from scratch into `model-06-25k/` with **no code or hyperparameter changes** other than `--max-steps 25000`:
+
+```text
+Steps:         25,000 (5× the 5K run; ~54m 52s on RTX 3060 Ti)
+Tokens seen:   102.4M tokens (~1.19% of OpenWebText; ~3.4 tokens/param)
+Checkpoints:   25 files (checkpoint_1000.pt .. checkpoint_24000.pt + checkpoint_final.pt, 3.01 GB)
+```
+
+Best recorded validation loss dropped from **4.8664** (5K run, step 4,800) to **4.1087** at step 24,600 (`4.1777` at step 24,900; last-100-step mean training loss `4.1470`) — a **`-0.76` nat improvement** (**2.13× lower perplexity**, `60.9` vs. `129.9`; `1.36` vs. `1.61` bits/char) with no sign of overfitting.
+
+Evaluating the saved `.pt` checkpoints on the same fixed-seed validation sample (**100 batches / 409,600 tokens** from the OpenWebText validation split) directly compares the 5K and 25K runs across checkpoints:
+
+| Checkpoint | Tokens seen | Fixed val loss | Δ vs. prior 5K | Perplexity | BPC | `wpe / wte` | Weight L2 norm |
+|------------|------------:|---------------:|---------------:|-----------:|----:|------------:|---------------:|
+| `model-06` · `checkpoint_1000.pt` | 4.1M | 5.7982 | — | 329.7 | 1.92 | 0.73× | 217.3 |
+| `model-06` · `checkpoint_2000.pt` | 8.2M | 5.4006 | — | 221.5 | 1.79 | 0.77× | 255.6 |
+| `model-06` · `checkpoint_3000.pt` | 12.3M | 5.1499 | — | 172.4 | 1.71 | 0.78× | 273.9 |
+| `model-06` · `checkpoint_4000.pt` | 16.4M | 4.9881 | — | 146.7 | 1.65 | 0.78× | 280.0 |
+| `model-06` · `checkpoint_final.pt` (5K) | 20.5M | **4.9029** | baseline | 134.7 | 1.62 | 0.78× | 281.5 |
+| `model-06-25k` · `checkpoint_5000.pt` | 20.5M | 4.9207 | +0.0178 vs. 5K | 137.1 | 1.63 | 0.80× | 376.7 |
+| `model-06-25k` · `checkpoint_10000.pt` | 41.0M | 4.5451 | -0.3756 | 94.2 | 1.50 | 0.81× | 469.5 |
+| `model-06-25k` · `checkpoint_15000.pt` | 61.4M | 4.3551 | -0.1899 | 77.9 | 1.44 | 0.80× | 501.9 |
+| `model-06-25k` · `checkpoint_20000.pt` | 81.9M | 4.2408 | -0.1143 | 69.5 | 1.40 | 0.79× | 507.6 |
+| `model-06-25k` · `checkpoint_final.pt` (25K) | 102.4M | **4.1862** | -0.0547 | 65.8 | 1.39 | 0.79× | 506.9 |
+
+Key takeaways from the checkpoint comparison:
+
+- **Cosine LR schedule effect (steps 1K–5K):** Because `get_lr` decays cosine over `max_steps`, the 5K run anneals LR early (`1.89e-4` at step 4,000) while the 25K run stays near peak LR (`9.47e-4` at step 4,000; `9.17e-4` at step 5,000). On the fixed validation set, the 25K run tracks slightly behind at matched early steps (`5.8122` at 1K, `5.4278` at 2K, `5.2080` at 3K, `5.0594` at 4K — peaking `+0.0713` nats above 5K at 4K) and finishes step 5,000 marginally behind (`4.9207` vs. `4.9029`), before overtaking 5K's best logged val at **step 5,200** (`4.8591`) and pulling away by **`-0.72` nats** (`2.05×` lower fixed-val perplexity) by step 25,000.
+- **Smooth power-law diminishing returns:** Each additional 5,000-step (+20.5M token) block yields `-0.3756`, `-0.1899`, `-0.1143`, and `-0.0547` nats on the fixed validation set — still descending cleanly at 25K steps (~1/6th of a ~600M-token Chinchilla budget for 30M parameters).
+- **Stable embedding balance:** The `wpe / wte` standard-deviation ratio stays locked between `0.78×` and `0.81×` all the way through step 25,000 (`0.79×` final), confirming GPT-2 initialization remains well-conditioned at 5× longer training.
+
+See [`docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp`](docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp) for loss curves, matched-step LR zoom, checkpoint metrics, and side-by-side CLI generation samples.
 
 ### Model 07: Planned Next Steps
 
