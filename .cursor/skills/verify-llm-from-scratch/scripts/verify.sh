@@ -160,15 +160,21 @@ assert 0.018 < wte_std < 0.022, wte_std
 assert 0.018 < wpe_std < 0.022, wpe_std
 expected_proj_std = 0.02 / math.sqrt(2 * cfg.n_layer)
 proj_count = 0
+linear_count = 0
 for name, param in m.named_parameters():
     if name.endswith("c_proj.weight"):
         proj_count += 1
         s = param.std().item()
         assert abs(s - expected_proj_std) / expected_proj_std < 0.15, (name, s, expected_proj_std)
+    elif name.endswith(("c_attn.weight", "c_fc.weight")):
+        linear_count += 1
+        s = param.std().item()
+        assert 0.018 < s < 0.022, (name, s)
     elif name.endswith(".bias") and "ln_" not in name:
         assert torch.all(param == 0), name
 assert proj_count == 2 * cfg.n_layer, proj_count
-print(f"GPT-2 init OK | wte_std={wte_std:.4f} | wpe_std={wpe_std:.4f} | c_proj_expected={expected_proj_std:.4f} ({proj_count} layers)")
+assert linear_count == 2 * cfg.n_layer, linear_count
+print(f"GPT-2 init OK | wte_std={wte_std:.4f} | wpe_std={wpe_std:.4f} | linear_layers={linear_count} | c_proj_expected={expected_proj_std:.4f} ({proj_count} layers)")
 PY
 
     echo "=== feature: train-gpt (CLI guards) ==="
@@ -260,7 +266,7 @@ PY
     done
 
     echo "=== ALL VERIFICATION CHECKS PASSED ==="
-  } 2>&1 | sed -E 's/^.*\r//' | tee "$transcript"
+  } 2>&1 | sed -E 's/^.*\r//; s/[[:space:]]+$//' | tee "$transcript"
 }
 
 case "$cmd" in
