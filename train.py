@@ -120,15 +120,10 @@ def resolve_precision(device, precision="auto"):
         if device.type == "cuda" and cuda_supports_bf16():
             return "bf16"
         return "fp32"
-    if requested == "bf16":
-        if device.type == "cuda" and not cuda_supports_bf16():
-            raise ValueError(
-                "bf16 precision requires a CUDA device with native bfloat16 support"
-            )
-        if device.type not in ("cuda", "cpu", "mps"):
-            raise ValueError(
-                f"bf16 precision is not supported on device: {device.type}"
-            )
+    if requested == "bf16" and device.type == "cuda" and not cuda_supports_bf16():
+        raise ValueError(
+            "bf16 precision requires a CUDA device with native bfloat16 support"
+        )
     return requested
 
 
