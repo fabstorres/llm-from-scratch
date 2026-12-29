@@ -2,11 +2,11 @@
 
 > **Original work and attribution:** This repository began with the workshop created by [Angelos Perivolaropoulos](https://github.com/angelos-p) in [`angelos-p/llm-from-scratch`](https://github.com/angelos-p/llm-from-scratch). It was detached from the fork network because my work increasingly diverged through additional model experiments, analysis, and large-dataset tooling—not to erase the project’s origin or attribution.
 
-This repository documents my progression from the original Shakespeare workshop model toward training small GPT models on larger datasets. It contains the original workshop material, a runnable reference implementation, six training runs, and the BPE / `tiktoken` preprocessing pipeline developed for OpenWebText.
+This repository documents my progression from the original Shakespeare workshop model toward training small GPT models on larger datasets. It contains the original workshop material, a runnable reference implementation, seven training runs, and the BPE / `tiktoken` preprocessing pipeline developed for OpenWebText.
 
 ## Experiment Progression
 
-All six baseline experiments use the same decoder-only GPT implementation and were trained for 5,000 optimizer steps, with Model-06 also retrained to 25,000 steps (`model-06-25k`) holding every other hyperparameter fixed. The runs differ in model capacity, dataset, tokenizer/vocabulary size, batch size, weight initialization, and step budget.
+All experiments share the same decoder-only GPT implementation (`model.py`). Models 01–06 ran for 5,000 optimizer steps in fp32, with Model-06 also retrained to 25,000 steps (`model-06-25k`) and Model-07 scaling up to `10L / 10H / 640D` (`81.56M` params) for 25,000 steps using `bfloat16` AMP (`--precision auto`). The runs differ in model capacity, dataset, tokenizer/vocabulary size, batch size, weight initialization, precision, and step budget.
 
 | Run | Dataset | Tokenizer / Vocab | Architecture | Batch | Steps | Parameters | Best recorded validation loss | Result |
 |-----|---------|------------------:|--------------|------:|------:|-----------:|------------------------------:|--------|
@@ -17,10 +17,11 @@ All six baseline experiments use the same decoder-only GPT implementation and we
 | **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 5,000 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, held back by default `wpe` init and 5K-step budget |
 | **model-06** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 5,000 | 30,044,544 | 4.8664 at step 4,800 | Beats Model-05's 5K best by step 700; 3.45× lower perplexity (`129.9` vs `448.2`) and coherent multi-sentence paragraphs |
 | **model-06 (25K)** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 25,000 | 30,044,544 | 4.1087 at step 24,600 | Pure `--max-steps 25000` retrain; beats 5K best at step 5,200, cuts perplexity 2.13× (`60.9` vs `129.9`), still descending with no overfitting |
+| **model-07** | OpenWebText | `tiktoken` GPT-2 (50,257) | 10 layers, 10 heads, width 640 + AMP `bf16` | 16 | 25,000 | 81,564,800 | 4.2825 at step 24,600 | AMP `bf16` fits 2.72× params (4.63× MLP, 60.4% blocks) in the same ~5.6 GiB VRAM; lags early under fixed `lr=1e-3`, then descends 29–36% faster than M6-25k past 10K |
 
 Validation is evaluated every 100 steps, so the table reports the best **recorded** validation value rather than a continuously observed minimum. Loss values across different tokenizers (characters vs. 10K BPE vs. 50,257 GPT-2 `tiktoken`) are not directly comparable because larger vocabularies predict longer subword chunks per token (~3.82 chars/tok for 10K BPE, ~4.36 chars/tok for GPT-2 `tiktoken`).
 
-The experiment artifacts live locally under `model-01/` through `model-06/` and `model-06-25k/`. Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), while `model-04` through `model-06` (including the 25K retrain) summaries live under [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp), [`docs/feature/tiktoken-gpt2/model-05-results.webp`](docs/feature/tiktoken-gpt2/model-05-results.webp), [`docs/feature/gpt2-weight-init/model-06-results.webp`](docs/feature/gpt2-weight-init/model-06-results.webp), and [`docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp`](docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp).
+The experiment artifacts live locally under `model-01/` through `model-07/` (including `model-06-25k/`). Checkpoints and loss logs are intentionally ignored by Git; `model-01` through `model-03` curves are plotted in [`analysis.ipynb`](analysis.ipynb), while `model-04` through `model-07` summaries live under [`docs/feature/bpe-tokenizer/model-04-results.webp`](docs/feature/bpe-tokenizer/model-04-results.webp), [`docs/feature/tiktoken-gpt2/model-05-results.webp`](docs/feature/tiktoken-gpt2/model-05-results.webp), [`docs/feature/gpt2-weight-init/model-06-results.webp`](docs/feature/gpt2-weight-init/model-06-results.webp), [`docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp`](docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp), and [`docs/feat/amp-bf16-model-07/model-07-results.webp`](docs/feat/amp-bf16-model-07/model-07-results.webp).
 
 ### Model 01: The Original Workshop Model
 
@@ -239,9 +240,48 @@ Key findings from the decoding sweep, checkpoint trajectory, and 36-head attenti
 
 See [`docs/feat/nucleus-sampling-diagnostics/nucleus-diagnostics-results.webp`](docs/feat/nucleus-sampling-diagnostics/nucleus-diagnostics-results.webp) for the decoding sweep, 5K → 25K trajectory, 6×6 attention-head heatmap, logit-lens echo curve, and side-by-side CLI samples.
 
-### Model 07: Planned Next Steps
+### Model 07: AMP `bfloat16` & Rebalancing Capacity Toward MLPs (`10L/10H/640D`)
 
-Next scaling steps on top of the GPT-2 init baseline: `bfloat16` mixed precision + TF32 matmuls, gradient accumulation to decouple effective batch size from 8 GB VRAM, configurable checkpoint/eval intervals, and longer token budgets (200M–600M tokens).
+In Model-06 (`6L / 6H / 384D`), **64.2%** of all parameters (`19.30M / 30.04M`) lived inside the single tied token-embedding matrix (`wte` ≡ `lm_head`), leaving only **23.6%** (`7.09M`) for MLPs and **11.8%** (`3.55M`) for attention. Adding `bfloat16` automatic mixed precision (`--precision auto|bf16|fp32`, defaulting to `bf16` on native-bf16 CUDA GPUs and `fp32` elsewhere while keeping fp32 master weights, AdamW states, and saved checkpoints) to [`train.py`](train.py) freed ~1 GiB of VRAM and sped up `6L/6H/384D` by ~1.8× on the RTX 3060 Ti.
+
+Model-07 reinvests that freed ~1 GiB directly into transformer depth and width (`10L / 10H / 640D`, `head_dim=64`), shifting the parameter majority away from token embeddings and into the transformer blocks (**60.4%** blocks, with **40.2% MLPs overtaking 39.4% `wte`**) while holding the dataset, batch size, optimizer, and 25,000-step budget identical to `model-06-25k`:
+
+```text
+Dataset:       locally prepared OpenWebText (tiktoken gpt2, 8.59B tokens)
+Vocabulary:    50,257 GPT-2 BPE tokens (including <|endoftext|> = ID 50256)
+Architecture:  10 layers / 10 heads / 640 embedding dimensions (GPT-2 weight init)
+Precision:     AMP bfloat16 (--precision auto -> bf16; fp32 master weights & checkpoints)
+Context:       256 tokens
+Batch size:    16
+Parameters:    81,564,800 (40.2% MLP / 39.4% wte / 20.1% attn; 4.63× Model-06 MLP)
+Steps:         25,000 (1h 03m 08s on RTX 3060 Ti, ~5.66 GiB total GPU VRAM)
+Tokens seen:   102.4M tokens (~1.19% of OpenWebText; ~1.25 tokens/param)
+Checkpoints:   25 files (311.2 MiB each, 7.60 GiB in model-07/)
+```
+
+Evaluating the saved `.pt` checkpoints on the exact same fixed-seed validation sample (**100 batches × `batch_size=16` × `block_size=256` = 409,600 tokens**, `np.random.default_rng(12345)`) against `model-06-25k`:
+
+| Checkpoint | Tokens seen | Fixed val loss | Δ / 5K | vs. M6-25k | Perplexity | BPC | `wpe / wte` | Weight L2 norm |
+|------------|------------:|---------------:|-------:|-----------:|-----------:|----:|------------:|---------------:|
+| `model-07` · `checkpoint_5000.pt` | 20.5M | 5.1920 | — | +0.2713 | 179.8 | 1.72 | 0.81× | 566.9 |
+| `model-07` · `checkpoint_10000.pt` | 41.0M | 4.8206 | -0.3714 | +0.2755 | 124.0 | 1.60 | 0.81× | 738.5 |
+| `model-07` · `checkpoint_15000.pt` | 61.4M | 4.5751 | -0.2455 | +0.2200 | 97.0 | 1.51 | 0.82× | 789.3 |
+| `model-07` · `checkpoint_20000.pt` | 81.9M | 4.4195 | -0.1556 | +0.1787 | 83.1 | 1.46 | 0.83× | 795.9 |
+| `model-07` · `checkpoint_final.pt` (25K) | 102.4M | **4.3464** | -0.0731 | +0.1602 | 77.2 | 1.44 | 0.84× | 793.4 |
+| `model-06-25k` · `checkpoint_final.pt` (ref) | 102.4M | **4.1862** | -0.0547 | baseline | 65.8 | 1.39 | 0.79× | 506.9 |
+
+Key findings from Model-07:
+
+- **AMP `bf16` delivers exact scaling parity inside 8 GB VRAM:** Fitting `2.72×` more parameters (`4.63×` larger MLP blocks) landed at `~5.66 GiB` total GPU VRAM (matching FP32 Model-06's `~5.63 GiB`) and finished 25,000 steps in `1h 03m 08s` (only `+15%` longer than Model-06-25k's `54m 52s`). Evaluating `model-07/checkpoint_final.pt` in `bf16` vs. `fp32` matched within `0.0001` nats (`4.3465` vs. `4.3464`), and `wpe / wte` stayed well-conditioned (`0.81×–0.84×`) throughout.
+- **Why Model-07 trailed Model-06-25k at 25K steps (`4.2825` vs. `4.1087` best logged val):** Holding `train.py`'s fixed `max_lr = 1e-3`, `warmup_steps = 100`, and `batch_size = 16` constant isolated two scaling bottlenecks:
+  1. **Hot LR for `640D` / `10L`:** During steps 0–10K (`lr` between `1e-3` and `7.1e-4`), Model-07 fell `+0.2755` nats behind `model-06-25k` on fixed val. Once cosine decay cooled `lr` below `7e-4` (steps 10K–25K), Model-07 dropped **29%–36% faster per 5K steps** than `model-06-25k` (`-0.2455` vs. `-0.1899`, `-0.1556` vs. `-0.1143`, `-0.0731` vs. `-0.0547`), narrowing the gap from `+0.2755` down to `+0.1602`. Under width-scaled (μP) heuristics, `640D` wants `~6e-4` peak LR (matching GPT-2 Small) and longer warmup.
+  2. **Severe undertraining at `1.25` tokens/param:** `102.4M` tokens is ~16× below Chinchilla optimal (`~1.63B` tokens) for an `81.6M` model, leaving its `4.63×` larger MLP body still steeply descending at step 25,000.
+
+See [`docs/feat/amp-bf16-model-07/model-07-results.webp`](docs/feat/amp-bf16-model-07/model-07-results.webp) for the 25K loss curves, parameter budget rebalance, M7 − M6-25k validation gap trajectory, checkpoint metrics, and side-by-side CLI samples.
+
+### Model 08: Planned Next Steps
+
+Unlocking Model-07's `81.6M` capacity cleanly: configurable `--lr` / `--warmup-steps` (testing `max_lr = 6e-4` for `640D`), gradient accumulation to raise effective batch size inside 8 GB VRAM, TF32 matmuls, configurable checkpoint/eval intervals, and larger token budgets (250M–600M+ tokens).
 
 ## Requirements
 
@@ -269,7 +309,7 @@ uv sync
 uv run python train.py data/shakespeare.txt
 ```
 
-The data path is optional; without one, `train.py` uses `./data/shakespeare.txt`. The default executable configuration is `6L / 6H / 384D` (`block_size=256`, `batch_size=16`, `max_steps=5000`), and all hyperparameters plus `--output-dir` can be overridden via CLI flags.
+The data path is optional; without one, `train.py` uses `./data/shakespeare.txt`. The default executable configuration is `6L / 6H / 384D` (`block_size=256`, `batch_size=16`, `max_steps=5000`, `--precision auto` which uses `bf16` AMP on native-bf16 CUDA GPUs and `fp32` elsewhere), and all hyperparameters plus `--output-dir` and `--precision {auto,bf16,fp32}` can be overridden via CLI flags.
 
 During training, the script:
 
