@@ -188,7 +188,14 @@ PY
       exit 1
     fi
     test ! -e "$scratch_dir/rejected-prec"
-    echo "train CLI guards OK (.bin + --tiktoken and invalid --precision rejected before mkdir)"
+    for bad_train_args in "--lr 0" "--lr -1e-3" "--lr nan" "--warmup-steps -1" "--grad-accum 0" "--save-every -1"; do
+      if uv run python train.py data/shakespeare.txt $bad_train_args --output-dir "$scratch_dir/rejected-sched" --max-steps 1 >/dev/null 2>&1; then
+        echo "Expected train.py to reject: $bad_train_args" >&2
+        exit 1
+      fi
+      test ! -e "$scratch_dir/rejected-sched"
+    done
+    echo "train CLI guards OK (.bin + --tiktoken, invalid --precision, and schedule/accum bounds rejected before mkdir)"
 
     echo "=== feature: train-gpt (AMP bf16 precision invariants) ==="
     uv run python - <<'PY'
@@ -236,6 +243,49 @@ PY
     out_bf16="$(uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-bf16" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision bf16 2>&1)"
     echo "$out_bf16"
     grep -q "(precision: bf16)" <<<"$out_bf16"
+
+    echo "=== feature: train-gpt (LR schedule, grad-accum equivalence, save-every) ==="
+    uv run python - <<'PY'
+import copy, math
+import torch
+from model import GPT, GPTConfig
+from train import get_lr, validate_training_params
+
+assert math.isclose(get_lr(0, 0, 10, 6e-4, 6e-5), 6e-4, rel_tol=1e-9)
+assert math.isclose(get_lr(10, 0, 10, 6e-4, 6e-5), 6e-5, rel_tol=1e-9)
+assert math.isclose(get_lr(0, 500, 25000, 6e-4, 6e-5), 6e-4 / 500, rel_tol=1e-9)
+assert math.isclose(get_lr(499, 500, 25000, 6e-4, 6e-5), 6e-4, rel_tol=1e-9)
+for bad in [(0.0, 10, 1, 100), (float("inf"), 10, 1, 100), (1e-3, -1, 1, 100), (1e-3, 10, 0, 100), (1e-3, 10, 1, -5)]:
+    try:
+        validate_training_params(*bad)
+        raise AssertionError(f"Expected validate_training_params to reject {bad}")
+    except ValueError:
+        pass
+
+torch.manual_seed(0)
+cfg = GPTConfig(vocab_size=65, block_size=16, n_layer=2, n_head=2, n_embd=32)
+m_full = GPT(cfg)
+m_acc = copy.deepcopy(m_full)
+x = torch.randint(0, 65, (4, 16))
+y = torch.randint(0, 65, (4, 16))
+_, loss_full = m_full(x, y)
+loss_full.backward()
+for i in range(2):
+    _, loss_mb = m_acc(x[i*2:(i+1)*2], y[i*2:(i+1)*2])
+    (loss_mb / 2).backward()
+for p1, p2 in zip(m_full.parameters(), m_acc.parameters()):
+    assert torch.allclose(p1.grad, p2.grad, atol=1e-5, rtol=1e-5)
+print("Schedule & grad-accum invariants OK (warmup=0, bounds, micro-batch grad equivalence)")
+PY
+    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-accum" --max-steps 5 --batch-size 2 --grad-accum 2 --lr 6e-4 --warmup-steps 2 --save-every 2 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+    test -f "$scratch_dir/run-accum/checkpoint_2.pt"
+    test -f "$scratch_dir/run-accum/checkpoint_4.pt"
+    test -f "$scratch_dir/run-accum/checkpoint_final.pt"
+    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-nosave" --max-steps 3 --batch-size 2 --grad-accum 2 --lr 6e-4 --warmup-steps 0 --save-every 0 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+    test ! -e "$scratch_dir/run-nosave/checkpoint_1.pt"
+    test ! -e "$scratch_dir/run-nosave/checkpoint_2.pt"
+    test -f "$scratch_dir/run-nosave/checkpoint_final.pt"
+    echo "grad-accum & save-every CLI runs OK (save_every=2 wrote ckpt 2,4,final; save_every=0 wrote final only)"
 
     echo "=== feature: train-gpt (BPE .bin) ==="
     uv run python train.py "$scratch_dir/sample.bin" --output-dir "$scratch_dir/run-bpe" --max-steps 5 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
@@ -368,7 +418,7 @@ PY
     [[ "$out_tk" == "To be"* ]]
     echo "top_k guard output: $out_tk"
 
-    for ckpt_dir in model-03 model-04 model-05 model-06 model-07; do
+    for ckpt_dir in model-03 model-04 model-05 model-06 model-07 model-08; do
       if [[ -f "$ckpt_dir/checkpoint_final.pt" ]]; then
         echo "=== feature: generate-text (local $ckpt_dir checkpoint) ==="
         out_local="$(uv run python generate.py "$ckpt_dir/checkpoint_final.pt" --prompt "The " --max_new_tokens 12 --seed 42)"
