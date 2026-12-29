@@ -17,7 +17,7 @@ All experiments share the same decoder-only GPT implementation (`model.py`). Mod
 | **model-05** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 | 16 | 5,000 | 30,044,544 | 6.1052 at step 4,700 | Steady drop through the run; cleaner phrasing and quote structure, held back by default `wpe` init and 5K-step budget |
 | **model-06** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 5,000 | 30,044,544 | 4.8664 at step 4,800 | Beats Model-05's 5K best by step 700; 3.45× lower perplexity (`129.9` vs `448.2`) and coherent multi-sentence paragraphs |
 | **model-06 (25K)** | OpenWebText | `tiktoken` GPT-2 (50,257) | 6 layers, 6 heads, width 384 + GPT-2 init | 16 | 25,000 | 30,044,544 | 4.1087 at step 24,600 | Pure `--max-steps 25000` retrain; beats 5K best at step 5,200, cuts perplexity 2.13× (`60.9` vs `129.9`), still descending with no overfitting |
-| **model-07** | OpenWebText | `tiktoken` GPT-2 (50,257) | 10 layers, 10 heads, width 640 + AMP `bf16` | 16 | 25,000 | 81,564,800 | 4.2825 at step 24,600 | AMP `bf16` fits 2.72× params (4.63× MLP, 60.4% blocks) in the same ~5.6 GiB VRAM; lags early under fixed `lr=1e-3`, then descends 29–36% faster than M6-25k past 10K |
+| **model-07** | OpenWebText | `tiktoken` GPT-2 (50,257) | 10 layers, 10 heads, width 640 + AMP `bf16` | 16 | 25,000 | 81,564,800 | 4.2825 at step 24,600 | AMP `bf16` fits 2.71× params (4.63× MLP, 60.4% blocks) in the same ~5.6 GiB VRAM; lags early under fixed `lr=1e-3`, then descends 29–36% faster than M6-25k past 10K |
 
 Validation is evaluated every 100 steps, so the table reports the best **recorded** validation value rather than a continuously observed minimum. Loss values across different tokenizers (characters vs. 10K BPE vs. 50,257 GPT-2 `tiktoken`) are not directly comparable because larger vocabularies predict longer subword chunks per token (~3.82 chars/tok for 10K BPE, ~4.36 chars/tok for GPT-2 `tiktoken`).
 
@@ -242,7 +242,7 @@ See [`docs/feat/nucleus-sampling-diagnostics/nucleus-diagnostics-results.webp`](
 
 ### Model 07: AMP `bfloat16` & Rebalancing Capacity Toward MLPs (`10L/10H/640D`)
 
-In Model-06 (`6L / 6H / 384D`), **64.2%** of all parameters (`19.30M / 30.04M`) lived inside the single tied token-embedding matrix (`wte` ≡ `lm_head`), leaving only **23.6%** (`7.09M`) for MLPs and **11.8%** (`3.55M`) for attention. Adding `bfloat16` automatic mixed precision (`--precision auto|bf16|fp32`, defaulting to `bf16` on native-bf16 CUDA GPUs and `fp32` elsewhere while keeping fp32 master weights, AdamW states, and saved checkpoints) to [`train.py`](train.py) freed ~1 GiB of VRAM and sped up `6L/6H/384D` by ~1.8× on the RTX 3060 Ti.
+In Model-06 (`6L / 6H / 384D`), **64.2%** of all parameters (`19.30M / 30.04M`) lived inside the single tied token-embedding matrix (`wte` ≡ `lm_head`), leaving only **23.6%** (`7.09M`) for MLPs and **11.8%** (`3.55M`) for attention. Adding `bfloat16` automatic mixed precision (`--precision auto|bf16|fp32`, defaulting to `bf16` on native-bf16 CUDA GPUs and `fp32` elsewhere while keeping fp32 master weights, AdamW states, and saved checkpoints) to [`train.py`](train.py) freed ~1 GiB of VRAM and sped up `6L/6H/384D` by ~1.8× in a matched RTX 3060 Ti `bs=16, T=256` microbenchmark (`4.59 → 3.62 GiB` PyTorch reserved, `109 → 61 ms/step`).
 
 Model-07 reinvests that freed ~1 GiB directly into transformer depth and width (`10L / 10H / 640D`, `head_dim=64`), shifting the parameter majority away from token embeddings and into the transformer blocks (**60.4%** blocks, with **40.2% MLPs overtaking 39.4% `wte`**) while holding the dataset, batch size, optimizer, and 25,000-step budget identical to `model-06-25k`:
 
@@ -272,9 +272,9 @@ Evaluating the saved `.pt` checkpoints on the exact same fixed-seed validation s
 
 Key findings from Model-07:
 
-- **AMP `bf16` delivers exact scaling parity inside 8 GB VRAM:** Fitting `2.72×` more parameters (`4.63×` larger MLP blocks) landed at `~5.66 GiB` total GPU VRAM (matching FP32 Model-06's `~5.63 GiB`) and finished 25,000 steps in `1h 03m 08s` (only `+15%` longer than Model-06-25k's `54m 52s`). Evaluating `model-07/checkpoint_final.pt` in `bf16` vs. `fp32` matched within `0.0001` nats (`4.3465` vs. `4.3464`), and `wpe / wte` stayed well-conditioned (`0.81×–0.84×`) throughout.
-- **Why Model-07 trailed Model-06-25k at 25K steps (`4.2825` vs. `4.1087` best logged val):** Holding `train.py`'s fixed `max_lr = 1e-3`, `warmup_steps = 100`, and `batch_size = 16` constant isolated two scaling bottlenecks:
-  1. **Hot LR for `640D` / `10L`:** During steps 0–10K (`lr` between `1e-3` and `7.1e-4`), Model-07 fell `+0.2755` nats behind `model-06-25k` on fixed val. Once cosine decay cooled `lr` below `7e-4` (steps 10K–25K), Model-07 dropped **29%–36% faster per 5K steps** than `model-06-25k` (`-0.2455` vs. `-0.1899`, `-0.1556` vs. `-0.1143`, `-0.0731` vs. `-0.0547`), narrowing the gap from `+0.2755` down to `+0.1602`. Under width-scaled (μP) heuristics, `640D` wants `~6e-4` peak LR (matching GPT-2 Small) and longer warmup.
+- **AMP `bf16` fits the larger model cleanly inside 8 GB VRAM:** Fitting `2.71×` more parameters (`4.63×` larger MLP blocks) landed at `~5.66 GiB` total GPU VRAM (matching FP32 Model-06's `~5.63 GiB`) and finished 25,000 steps in `1h 03m 08s` (only `+15%` longer than Model-06-25k's `54m 52s`). Evaluating `model-07/checkpoint_final.pt` in `bf16` vs. `fp32` matched within `0.0001` nats (`4.3465` vs. `4.3464`), and `wpe / wte` stayed well-conditioned (`0.81×–0.84×`) throughout.
+- **Why Model-07 trailed Model-06-25k at 25K steps (`4.2825` vs. `4.1087` best logged val):** Holding `train.py`'s fixed `max_lr = 1e-3`, `warmup_steps = 100`, and `batch_size = 16` constant suggests two likely scaling bottlenecks (hypotheses not yet isolated by an LR ablation):
+  1. **Possibly hot LR for `640D` / `10L`:** During steps 0–10K (`lr` between `1e-3` and `6.92e-4`), Model-07 fell `+0.2755` nats behind `model-06-25k` on fixed val. Once cosine decay cooled `lr` below `~6.9e-4` (steps 10K–25K), Model-07 dropped **29%–36% faster per 5K steps** than `model-06-25k` (`-0.2455` vs. `-0.1899`, `-0.1556` vs. `-0.1143`, `-0.0731` vs. `-0.0547`), narrowing the gap from `+0.2755` down to `+0.1602`. Width-scaled (μP) heuristics suggest `640D` may prefer `~6e-4` peak LR (matching GPT-2 Small) and longer warmup.
   2. **Severe undertraining at `1.25` tokens/param:** `102.4M` tokens is ~16× below Chinchilla optimal (`~1.63B` tokens) for an `81.6M` model, leaving its `4.63×` larger MLP body still steeply descending at step 25,000.
 
 See [`docs/feat/amp-bf16-model-07/model-07-results.webp`](docs/feat/amp-bf16-model-07/model-07-results.webp) for the 25K loss curves, parameter budget rebalance, M7 − M6-25k validation gap trajectory, checkpoint metrics, and side-by-side CLI samples.
@@ -309,7 +309,7 @@ uv sync
 uv run python train.py data/shakespeare.txt
 ```
 
-The data path is optional; without one, `train.py` uses `./data/shakespeare.txt`. The default executable configuration is `6L / 6H / 384D` (`block_size=256`, `batch_size=16`, `max_steps=5000`, `--precision auto` which uses `bf16` AMP on native-bf16 CUDA GPUs and `fp32` elsewhere), and all hyperparameters plus `--output-dir` and `--precision {auto,bf16,fp32}` can be overridden via CLI flags.
+The data path is optional; without one, `train.py` uses `./data/shakespeare.txt`. The default executable configuration is `6L / 6H / 384D` (`block_size=256`, `batch_size=16`, `max_steps=5000`, `--precision auto` which uses `bf16` AMP on native-bf16 CUDA GPUs and `fp32` on MPS/CPU; explicit `--precision bf16` on MPS depends on macOS and PyTorch support), and all hyperparameters plus `--output-dir` and `--precision {auto,bf16,fp32}` can be overridden via CLI flags.
 
 During training, the script:
 
