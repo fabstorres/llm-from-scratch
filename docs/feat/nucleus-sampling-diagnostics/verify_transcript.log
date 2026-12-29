@@ -7,23 +7,23 @@ Seeded 7222 parquet docs and 20000 legacy char tokens
 
 
 
-Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 58545.27 docs/s]
-Wrote /tmp/llm-verify-N96ddy/sample.bin
-Wrote /tmp/llm-verify-N96ddy/sample.bin.json
-Tokenizer: /tmp/llm-verify-N96ddy/sample.tokenizer.json
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 59274.69 docs/s]
+Wrote /tmp/llm-verify-coRmsP/sample.bin
+Wrote /tmp/llm-verify-coRmsP/sample.bin.json
+Tokenizer: /tmp/llm-verify-coRmsP/sample.tokenizer.json
 Vocabulary size: 512
 Total tokens: 568,586
 === feature: preprocess-bpe (reuse tokenizer) ===
-Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 57201.35 docs/s]
-Wrote /tmp/llm-verify-N96ddy/sample_reuse.bin
-Wrote /tmp/llm-verify-N96ddy/sample_reuse.bin.json
-Tokenizer: /tmp/llm-verify-N96ddy/sample.tokenizer.json
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 57597.70 docs/s]
+Wrote /tmp/llm-verify-coRmsP/sample_reuse.bin
+Wrote /tmp/llm-verify-coRmsP/sample_reuse.bin.json
+Tokenizer: /tmp/llm-verify-coRmsP/sample.tokenizer.json
 Vocabulary size: 512
 Total tokens: 568,586
 === feature: preprocess-bpe (tiktoken gpt2 pack) ===
-Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 37124.74 docs/s]
-Wrote /tmp/llm-verify-N96ddy/sample_gpt2.bin
-Wrote /tmp/llm-verify-N96ddy/sample_gpt2.bin.json
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 37180.97 docs/s]
+Wrote /tmp/llm-verify-coRmsP/sample_gpt2.bin
+Wrote /tmp/llm-verify-coRmsP/sample_gpt2.bin.json
 Tokenizer: tiktoken:gpt2
 Vocabulary size: 50,257
 Total tokens: 330,804
@@ -39,47 +39,47 @@ train CLI guard OK (.bin + --tiktoken rejected before mkdir)
 Using device: cuda
 Dataset: 568,586 tokens, vocab size: 512
 Model: 2L/2H/64D, 0.13M params
-Step     0 | val loss: 6.2545
-Training: 100%|██████████| 5/5 [00:00<00:00, 17.83it/s, loss=6.2610, lr=5.00e-05]
+Step     0 | val loss: 6.2541
+Training: 100%|██████████| 5/5 [00:00<00:00, 17.05it/s, loss=6.2618, lr=5.00e-05]
 === feature: train-gpt (tiktoken gpt2 .bin) ===
 Using device: cuda
 Dataset: 330,804 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params
-Step     0 | val loss: 10.8355
-Training: 100%|██████████| 3/3 [00:00<00:00, 10.43it/s, loss=10.8348, lr=3.00e-05]
+Step     0 | val loss: 10.8260
+Training: 100%|██████████| 3/3 [00:00<00:00, 10.79it/s, loss=10.8398, lr=3.00e-05]
 === feature: train-gpt (tiktoken gpt2 .txt) ===
 Using device: cuda
 Dataset: 338,025 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params
-Step     0 | val loss: 10.8201
-Training: 100%|██████████| 2/2 [00:00<00:00,  7.26it/s, loss=10.8369, lr=2.00e-05]
+Step     0 | val loss: 10.8192
+Training: 100%|██████████| 2/2 [00:00<00:00,  7.01it/s, loss=10.8347, lr=2.00e-05]
 === feature: train-gpt (BPE .txt via --tokenizer) ===
 Using device: cuda
 Dataset: 575,809 tokens, vocab size: 512
 Model: 2L/2H/64D, 0.13M params
-Step     0 | val loss: 6.2374
-Training: 100%|██████████| 2/2 [00:00<00:00,  8.22it/s, loss=6.2526, lr=2.00e-05]
+Step     0 | val loss: 6.2441
+Training: 100%|██████████| 2/2 [00:00<00:00,  7.88it/s, loss=6.2549, lr=2.00e-05]
 === feature: train-gpt (legacy char .bin) ===
 Using device: cuda
 Dataset: 20,000 tokens, vocab size: 58
 Model: 2L/2H/64D, 0.11M params
-Step     0 | val loss: 4.0826
-Training: 100%|██████████| 2/2 [00:00<00:00,  7.20it/s, loss=4.0941, lr=2.00e-05]
+Step     0 | val loss: 4.0641
+Training: 100%|██████████| 2/2 [00:00<00:00,  6.84it/s, loss=4.0939, lr=2.00e-05]
 === feature: train-gpt (char .txt) ===
 Using device: cuda
 Dataset: 1,115,394 tokens, vocab size: 65
 Model: 2L/2H/64D, 0.11M params
-Step     0 | val loss: 4.1772
-Training: 100%|██████████| 3/3 [00:00<00:00, 10.42it/s, loss=4.1920, lr=3.00e-05]
+Step     0 | val loss: 4.2114
+Training: 100%|██████████| 3/3 [00:00<00:00, 10.37it/s, loss=4.1928, lr=3.00e-05]
 === feature: train-gpt (verify checkpoints + loss_log) ===
 train-gpt verified: BPE, tiktoken gpt2, legacy char .bin, and char .txt OK
 === feature: generate-text (BPE deterministic + prompt prefix) ===
-BPE output: To be or not�ould��ly�arD{en$ood�,,�ld lo
+BPE output: To be or notб�Q�ight all�or�ell�ol hENus the
 === feature: generate-text (tiktoken gpt2 deterministic + prompt prefix) ===
-Tiktoken output: To be or notthread MastersposesRunnernumber525 RaqqaimentsumablyAfrican Cavegeant Phelps cheat rye Sat Mig Sandyarcity 1922
+Tiktoken output: To be or notprintNo Baghd Baghd investment rept predatory predatory issuer [|ittlevironmentsiano rodetall slashing Flickrewadult169
 === feature: generate-text (nucleus top_p invariants + CLI guards) ===
-filter_logits nucleus invariants OK (boundary retention, top-1 floor, top_k+top_p composition)
-Nucleus top_p output: To be or notooter Robertson Cyrusfineifacts And hears Delta LearningVolCAN Attacks convol Reaction Judicial divid88 imperialismjustice conglomer
+filter_logits nucleus invariants OK (exact boundary, top-1 floor, top_k+top_p, tiny-temp stability)
+Nucleus top_p output: To be or notooter Robertson Cyrusfineupt And hears Delta scamVolMRI Christine convolobiles Judicial divid88 Humphjustice conglomer
 generate CLI guards OK (top_p bounds, top_k>=0, temperature>0, max_new_tokens>=0, tiny top_p == greedy)
 === feature: generate-text (top_k > vocab_size guard) ===
 top_k guard output: To bep,K;juJaAc
