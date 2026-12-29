@@ -18,7 +18,16 @@ def validate_sampling_params(temperature, top_k, top_p):
 
 def filter_logits(logits, temperature=0.8, top_k=40, top_p=1.0):
     validate_sampling_params(temperature, top_k, top_p)
-    scaled_logits = logits / temperature
+    shifted_logits = logits - logits.amax(dim=-1, keepdim=True)
+    min_temp = torch.finfo(shifted_logits.dtype).tiny
+    if temperature < min_temp:
+        scaled_logits = torch.where(
+            shifted_logits == 0,
+            torch.zeros_like(shifted_logits),
+            torch.full_like(shifted_logits, float("-inf")),
+        )
+    else:
+        scaled_logits = shifted_logits / temperature
 
     if top_k > 0:
         effective_top_k = min(top_k, scaled_logits.size(-1))
@@ -32,7 +41,7 @@ def filter_logits(logits, temperature=0.8, top_k=40, top_p=1.0):
         sorted_probs = torch.softmax(sorted_logits, dim=-1)
         cumulative_probs = torch.cumsum(sorted_probs, dim=-1)
 
-        sorted_tokens_to_remove = cumulative_probs > top_p
+        sorted_tokens_to_remove = cumulative_probs >= top_p
         sorted_tokens_to_remove[:, 1:] = sorted_tokens_to_remove[:, :-1].clone()
         sorted_tokens_to_remove[:, 0] = False
 
