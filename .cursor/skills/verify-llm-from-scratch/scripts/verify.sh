@@ -249,6 +249,44 @@ PY
     [[ "$g1" == "To be or not"* ]]
     echo "Tiktoken output: $g1"
 
+    echo "=== feature: generate-text (nucleus top_p invariants + CLI guards) ==="
+    uv run python - <<'PY'
+import torch
+from generate import filter_logits
+
+probs = torch.tensor([[0.55, 0.30, 0.10, 0.05]])
+logits = torch.log(probs)
+
+f80 = filter_logits(logits, temperature=1.0, top_k=0, top_p=0.80)
+assert torch.isfinite(f80[0, 0]) and torch.isfinite(f80[0, 1])
+assert torch.isinf(f80[0, 2]) and torch.isinf(f80[0, 3])
+
+f10 = filter_logits(logits, temperature=1.0, top_k=0, top_p=0.10)
+assert torch.isfinite(f10[0, 0]) and torch.all(torch.isinf(f10[0, 1:]))
+
+f_combo = filter_logits(logits, temperature=1.0, top_k=2, top_p=0.99)
+assert torch.isfinite(f_combo[0, 0]) and torch.isfinite(f_combo[0, 1])
+assert torch.isinf(f_combo[0, 2]) and torch.isinf(f_combo[0, 3])
+print("filter_logits nucleus invariants OK (boundary retention, top-1 floor, top_k+top_p composition)")
+PY
+    p1="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --temperature 1.0 --top_k 0 --top_p 0.9 --seed 42)"
+    p2="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --temperature 1.0 --top_k 0 --top_p 0.9 --seed 42)"
+    test "$p1" = "$p2"
+    [[ "$p1" == "To be or not"* ]]
+    p_tiny="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 15 --temperature 1.0 --top_k 0 --top_p 1e-6 --seed 42)"
+    p_greedy="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 15 --temperature 1.0 --top_k 1 --top_p 1.0 --seed 42)"
+    test "$p_tiny" = "$p_greedy"
+    p_combo="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 15 --temperature 0.8 --top_k 40 --top_p 0.9 --seed 42)"
+    [[ "$p_combo" == "To be or not"* ]]
+    for bad_args in "--top_p 0" "--top_p 1.5" "--top_k -1" "--temperature 0" "--max_new_tokens -1"; do
+      if uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be" $bad_args >/dev/null 2>&1; then
+        echo "Expected generate.py to reject: $bad_args" >&2
+        exit 1
+      fi
+    done
+    echo "Nucleus top_p output: $p1"
+    echo "generate CLI guards OK (top_p bounds, top_k>=0, temperature>0, max_new_tokens>=0, tiny top_p == greedy)"
+
     echo "=== feature: generate-text (top_k > vocab_size guard) ==="
     out_tk="$(uv run python generate.py "$scratch_dir/run-char/checkpoint_final.pt" --prompt "To be" --max_new_tokens 10 --top_k 9999 --seed 7)"
     [[ "$out_tk" == "To be"* ]]
