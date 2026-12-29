@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import math
 from pathlib import Path
@@ -105,6 +106,33 @@ def get_device():
     return torch.device("cpu")
 
 
+def cuda_supports_bf16():
+    return torch.cuda.is_available() and torch.cuda.is_bf16_supported(
+        including_emulation=False
+    )
+
+
+def resolve_precision(device, precision="auto"):
+    requested = "auto" if precision is None else precision
+    if requested not in ("auto", "bf16", "fp32"):
+        raise ValueError(f"Unsupported precision: {requested}")
+    if requested == "auto":
+        if device.type == "cuda" and cuda_supports_bf16():
+            return "bf16"
+        return "fp32"
+    if requested == "bf16" and device.type == "cuda" and not cuda_supports_bf16():
+        raise ValueError(
+            "bf16 precision requires a CUDA device with native bfloat16 support"
+        )
+    return requested
+
+
+def get_autocast_context(device, precision):
+    if precision == "bf16":
+        return torch.amp.autocast(device_type=device.type, dtype=torch.bfloat16)
+    return contextlib.nullcontext()
+
+
 def get_lr(step, warmup_steps, max_steps, max_lr, min_lr):
     if step < warmup_steps:
         return max_lr * (step + 1) / warmup_steps
@@ -125,12 +153,14 @@ def train(
     output_dir=".",
     tokenizer_path=None,
     tiktoken_encoding=None,
+    precision="auto",
 ):
     if tokenizer_path is not None and tiktoken_encoding is not None:
         raise ValueError("Specify either --tokenizer or --tiktoken, not both")
 
     device = get_device()
-    print(f"Using device: {device}")
+    resolved_precision = resolve_precision(device, precision)
+    print(f"Using device: {device} (precision: {resolved_precision})")
 
     if str(data_path).endswith(".bin"):
         if tokenizer_path is not None or tiktoken_encoding is not None:
@@ -185,7 +215,8 @@ def train(
                 val_losses = []
                 for _ in range(20):
                     x, y = get_val_batch()
-                    _, loss = model(x, y)
+                    with get_autocast_context(device, resolved_precision):
+                        _, loss = model(x, y)
                     val_losses.append(loss.item())
                 val_loss = sum(val_losses) / len(val_losses)
                 tqdm.write(f"Step {step:5d} | val loss: {val_loss:.4f}")
@@ -196,7 +227,8 @@ def train(
             param_group["lr"] = lr
 
         x, y = get_train_batch()
-        _, loss = model(x, y)
+        with get_autocast_context(device, resolved_precision):
+            _, loss = model(x, y)
         optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
@@ -260,6 +292,12 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", default=".")
     parser.add_argument("--tokenizer", default=None)
     parser.add_argument("--tiktoken", default=None)
+    parser.add_argument(
+        "--precision",
+        choices=("auto", "bf16", "fp32"),
+        default="auto",
+        help="Training precision: auto uses bf16 AMP on native CUDA, else fp32",
+    )
     args = parser.parse_args()
     train(
         args.data_path,
@@ -272,4 +310,5 @@ if __name__ == "__main__":
         output_dir=args.output_dir,
         tokenizer_path=args.tokenizer,
         tiktoken_encoding=args.tiktoken,
+        precision=args.precision,
     )

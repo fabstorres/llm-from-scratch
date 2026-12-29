@@ -5,6 +5,7 @@ Trains the decoder-only GPT model from `model.py` on either a memory-mapped `.bi
 ## Sub-features
 
 - `train-gpt2-init`: Confirm `GPT` applies GPT-2 weight initialization (`N(0, 0.02)` for linear/embedding weights including `wpe`, zero biases, and `0.02 / sqrt(2 * n_layer)` on residual `c_proj` weights while preserving `wte`/`lm_head` tying).
+- `train-amp-bf16`: Verify `--precision` resolution (`auto` selects `bf16` on native-bf16 CUDA and `fp32` otherwise, `bf16`/`fp32` work explicitly, invalid values fail before creating `--output-dir`, and saved checkpoint weights stay `float32`).
 - `train-bpe-bin`: Train GPT on a BPE `.bin` + `.bin.json` dataset and save a self-contained BPE checkpoint.
 - `train-tiktoken-bin`: Train GPT on a `tiktoken` `.bin` + `.bin.json` dataset and save a checkpoint with `tokenizer_type == "tiktoken"` and `encoding_name == "gpt2"`.
 - `train-tiktoken-txt`: Train GPT on plain-text `data/shakespeare.txt` with `--tiktoken gpt2`.
@@ -13,8 +14,8 @@ Trains the decoder-only GPT model from `model.py` on either a memory-mapped `.bi
 
 ## How to get to it (user POV)
 
-- CLI (`.bin`): `uv run python train.py <dataset.bin> --output-dir <dir> [--max-steps N] [--batch-size B] [--n-layer L] [--n-head H] [--n-embd D] [--block-size T]`
-- CLI (plain text): `uv run python train.py data/shakespeare.txt --output-dir <dir> [--tokenizer <path> | --tiktoken gpt2]`
+- CLI (`.bin`): `uv run python train.py <dataset.bin> --output-dir <dir> [--max-steps N] [--batch-size B] [--n-layer L] [--n-head H] [--n-embd D] [--block-size T] [--precision auto|bf16|fp32]`
+- CLI (plain text): `uv run python train.py data/shakespeare.txt --output-dir <dir> [--tokenizer <path> | --tiktoken gpt2] [--precision auto|bf16|fp32]`
 
 ## Driving it with uv CLI
 
@@ -32,3 +33,4 @@ Preconditions: `$SCRATCH_DIR/sample.bin`, `$SCRATCH_DIR/sample.bin.json`, `$SCRA
 - Validation split uses the last 10% of tokens, so any tiny fixture must have enough tokens for `block_size` or `get_batch` (in both `load_bin_data` and `load_data`) raises `ValueError`.
 - Passing `--tokenizer` or `--tiktoken` with a `.bin` input (or passing both together) raises `ValueError`; tokenizer metadata for `.bin` datasets always comes from `<dataset>.bin.json`.
 - `tiktoken` caches encodings in `/tmp` by default (cleared on reboot); set `TIKTOKEN_CACHE_DIR=~/.cache/tiktoken` for offline persistence.
+- `--precision auto` defaults to `fp32` on MPS and CPU; explicit `--precision bf16` on MPS depends on macOS and PyTorch support.

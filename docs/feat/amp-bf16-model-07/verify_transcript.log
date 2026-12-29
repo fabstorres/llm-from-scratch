@@ -1,0 +1,111 @@
+=== doctor ===
+uv 0.8.8
+python deps OK | python: 3.12.11 | tokenizers: 0.23.3 | tiktoken: 0.12.0 | torch: 2.11.0+cu130 | device: cuda
+=== seed synthetic parquet + legacy char .bin fixtures ===
+Seeded 7222 parquet docs and 20000 legacy char tokens
+=== feature: preprocess-bpe (train + pack) ===
+
+
+
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 55594.38 docs/s]
+Wrote /tmp/llm-verify-aZaPG0/sample.bin
+Wrote /tmp/llm-verify-aZaPG0/sample.bin.json
+Tokenizer: /tmp/llm-verify-aZaPG0/sample.tokenizer.json
+Vocabulary size: 512
+Total tokens: 568,586
+=== feature: preprocess-bpe (reuse tokenizer) ===
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 55804.23 docs/s]
+Wrote /tmp/llm-verify-aZaPG0/sample_reuse.bin
+Wrote /tmp/llm-verify-aZaPG0/sample_reuse.bin.json
+Tokenizer: /tmp/llm-verify-aZaPG0/sample.tokenizer.json
+Vocabulary size: 512
+Total tokens: 568,586
+=== feature: preprocess-bpe (tiktoken gpt2 pack) ===
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 36216.28 docs/s]
+Wrote /tmp/llm-verify-aZaPG0/sample_gpt2.bin
+Wrote /tmp/llm-verify-aZaPG0/sample_gpt2.bin.json
+Tokenizer: tiktoken:gpt2
+Vocabulary size: 50,257
+Total tokens: 330,804
+=== feature: preprocess-bpe (CLI guards) ===
+preprocess CLI guards OK (cl100k_base uint16, empty --tiktoken, mutual exclusion)
+=== feature: preprocess-bpe (verify artifacts + roundtrip) ===
+preprocess verified: bpe_tokens=568586, gpt2_tokens=330804
+=== feature: train-gpt (GPT-2 weight init invariants) ===
+GPT-2 init OK | wte_std=0.0200 | wpe_std=0.0200 | linear_layers=12 | c_proj_expected=0.0058 (12 layers)
+=== feature: train-gpt (CLI guards) ===
+train CLI guards OK (.bin + --tiktoken and invalid --precision rejected before mkdir)
+=== feature: train-gpt (AMP bf16 precision invariants) ===
+AMP precision invariants OK | cuda_auto=bf16
+=== feature: train-gpt (explicit --precision fp32 and --precision bf16) ===
+Using device: cuda (precision: fp32)
+Dataset: 330,804 tokens, vocab size: 50257
+Model: 2L/2H/64D, 3.32M params
+Step     0 | val loss: 10.8347
+Training: 100%|██████████| 2/2 [00:00<00:00,  7.35it/s, loss=10.8607, lr=2.00e-05]
+Using device: cuda (precision: bf16)
+Dataset: 330,804 tokens, vocab size: 50257
+Model: 2L/2H/64D, 3.32M params
+Step     0 | val loss: 10.8427
+Training: 100%|██████████| 2/2 [00:00<00:00,  5.27it/s, loss=10.8384, lr=2.00e-05]
+=== feature: train-gpt (BPE .bin) ===
+Using device: cuda (precision: bf16)
+Dataset: 568,586 tokens, vocab size: 512
+Model: 2L/2H/64D, 0.13M params
+Step     0 | val loss: 6.2512
+Training: 100%|██████████| 5/5 [00:00<00:00, 13.41it/s, loss=6.2261, lr=5.00e-05]
+=== feature: train-gpt (tiktoken gpt2 .bin) ===
+Using device: cuda (precision: bf16)
+Dataset: 330,804 tokens, vocab size: 50257
+Model: 2L/2H/64D, 3.32M params
+Step     0 | val loss: 10.8355
+Training: 100%|██████████| 3/3 [00:00<00:00,  7.83it/s, loss=10.8325, lr=3.00e-05]
+=== feature: train-gpt (tiktoken gpt2 .txt) ===
+Using device: cuda (precision: bf16)
+Dataset: 338,025 tokens, vocab size: 50257
+Model: 2L/2H/64D, 3.32M params
+Step     0 | val loss: 10.8151
+Training: 100%|██████████| 2/2 [00:00<00:00,  4.96it/s, loss=10.8125, lr=2.00e-05]
+=== feature: train-gpt (BPE .txt via --tokenizer) ===
+Using device: cuda (precision: bf16)
+Dataset: 575,809 tokens, vocab size: 512
+Model: 2L/2H/64D, 0.13M params
+Step     0 | val loss: 6.2357
+Training: 100%|██████████| 2/2 [00:00<00:00,  6.27it/s, loss=6.2490, lr=2.00e-05]
+=== feature: train-gpt (legacy char .bin) ===
+Using device: cuda (precision: bf16)
+Dataset: 20,000 tokens, vocab size: 58
+Model: 2L/2H/64D, 0.11M params
+Step     0 | val loss: 4.0867
+Training: 100%|██████████| 2/2 [00:00<00:00,  5.74it/s, loss=4.0833, lr=2.00e-05]
+=== feature: train-gpt (char .txt) ===
+Using device: cuda (precision: bf16)
+Dataset: 1,115,394 tokens, vocab size: 65
+Model: 2L/2H/64D, 0.11M params
+Step     0 | val loss: 4.1822
+Training: 100%|██████████| 3/3 [00:00<00:00,  8.70it/s, loss=4.1731, lr=3.00e-05]
+=== feature: train-gpt (verify checkpoints + loss_log) ===
+train-gpt verified: BPE, tiktoken gpt2, legacy char .bin, and char .txt OK
+=== feature: generate-text (BPE deterministic + prompt prefix) ===
+BPE output: To be or not mion"n��� not inieieAN�ionionEN is the
+=== feature: generate-text (tiktoken gpt2 deterministic + prompt prefix) ===
+Tiktoken output: To be or not boycott PrototypeAppearances totaled INCLUD nineteenth volunteeringachable proposes CausesGoing1995viks topping spat spatoldcilInterstitial610
+=== feature: generate-text (nucleus top_p invariants + CLI guards) ===
+filter_logits nucleus invariants OK (mutual exclusion, default temp, exact boundary, top-1 floor, tiny-temp stability)
+Nucleus top_p output: To be or notooter Robertson Cyrusfineifacts And hears goalkeeper scamVolMRI Christine convolobiles Judicial divid88 Humphjustice conglomer
+generate CLI guards OK (top_k/top_p mutual exclusion, top_p default temp=1.0, bounds, tiny top_p & tiny temp == greedy)
+=== feature: generate-text (top_k > vocab_size guard) ===
+top_k guard output: To bep,K;juJaAc
+=== feature: generate-text (local model-03 checkpoint) ===
+model-03 output: The preajed the
+=== feature: generate-text (local model-04 checkpoint) ===
+model-04 output: The G. T-SSROUO:
+=== feature: generate-text (local model-05 checkpoint) ===
+model-05 output: The ap, was been used by any "the in The "
+=== feature: generate-text (local model-06 checkpoint) ===
+model-06 output: The ���
+
+The original picture about in The Nature
+=== feature: generate-text (local model-07 checkpoint) ===
+model-07 output: The urnion can be used as a reward for the family,
+=== ALL VERIFICATION CHECKS PASSED ===
