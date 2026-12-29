@@ -210,6 +210,35 @@ Key takeaways from the checkpoint comparison:
 
 See [`docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp`](docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp) for loss curves, matched-step LR zoom, checkpoint metrics, and side-by-side CLI generation samples.
 
+#### Model 06 Decoding & Attention-Head Diagnostics (Nucleus Sampling vs. Top-k)
+
+To investigate repetition loops (`"the second largest ... the second largest"`) and immediate word stutters (`"campaign campaign"`, `"future future"`) in Model-06's samples — and test whether the `6L / 6H / 384D` attention heads still have headroom — [`generate.py`](generate.py) now supports nucleus sampling (`--top_p`, via `filter_logits`), mutually exclusive with `--top_k` and defaulting `--temperature` to `1.0` so `--top_p 0.9` runs pure Holtzman nucleus sampling out of the box.
+
+Evaluating **100 held-out OpenWebText validation prefixes** (16 tokens without `<|endoftext|>` → 200 generated tokens, sampled via `np.random.default_rng(12345)` from the last 10% split; CUDA `bs=25`, `seed=42`) on `model-06-25k/checkpoint_final.pt` reproduces the core dynamics of Holtzman et al. (*The Curious Case of Neural Text Degeneration*, 2019):
+
+| Decoding Config | End Loop (Fig. 9) | Any 3× Loop | 4-gram Rep | Iso Word Stut (/1k) | Gen PPL (Gold = 63.1) | Median `k_eff` |
+|-----------------|------------------:|------------:|-----------:|--------------------:|----------------------:|---------------:|
+| **Human Gold** | **0.0%** | **0.0%** | **2.15%** | **0.89** | **63.1** | — |
+| Greedy (`k=1, t=1.0`) | 91.0% | 96.0% | 85.99% | 1.37 | 1.7 | 1 |
+| `top_p=0.5, t=1.0` | 28.0% | 33.0% | 29.12% | 1.37 | 4.9 | 3 |
+| `top_k=40, t=0.7` | 6.0% | 17.0% | 21.37% | 2.48 | 5.6 | 40 |
+| `top_p=0.9, t=0.8` | 7.0% | 13.0% | 14.52% | 1.34 | 8.4 | 16 |
+| `top_k=40, t=0.8` (old default) | 5.0% | 12.0% | 12.97% | 1.98 | 7.8 | 40 |
+| `top_k=40, t=1.0` | 3.0% | 7.0% | 4.98% | 1.42 | 13.3 | 40 |
+| `top_p=0.8, t=1.0` | 3.0% | 4.0% | 3.24% | 1.63 | 20.1 | 54 |
+| `top_p=0.9, t=1.0` | 3.0% | 5.0% | 3.19% | 1.68 | 34.0 | 270 |
+| **`top_p=0.95, t=1.0`** | **0.0%** | **0.0%** | **0.89%** | **1.39** | **50.1** | **984** |
+| Pure sampling (`t=1.0`) | 0.0% | 0.0% | 0.26% | 0.94 | 85.1 | 50,257 |
+
+Key findings from the decoding sweep, checkpoint trajectory, and 36-head attention / logit-lens analysis (50 validation sequences of `block_size=256`, `np.random.default_rng(12345)`):
+
+- **Temperature `0.8` was the primary loop trigger — and stacks badly with `top_p`:** Raising temperature from `0.8` → `1.0` at `top_k=40` alone cuts 4-gram repetition `2.6×` (`12.97%` → `4.98%`). Combining `top_p=0.9` with `t=0.8` actually *worsens* loops (`7.0%` end loops, `14.52%` 4-gram rep) because `t=0.8` collapses median nucleus size `k_eff` from `270` down to `16`.
+- **Small-model nucleus calibration:** At `t=1.0`, `top_p=0.95` produced `0.0%` end/any-3× loops on this 100-prompt evaluation (`0.89%` 4-gram rep) and brings generation perplexity closest to human gold (`50.1` vs. `63.1`), while `top_p=0.9` (`median k_eff = 270`) and `top_k=40, t=1.0` trade a small loop rate (`3.0%`) for tighter tail control while Model-06 still sits at validation PPL `65.8`.
+- **The 5K → 25K repetition paradox:** Across `model-06-25k` checkpoints (`5K → 10K → 15K → 20K → 25K`), isolated word stutters dropped nearly in half relative to `model-06` 5K (`3.87/1k` → `1.98/1k` under `k=40, t=0.8`), **yet 4-gram repetition climbed from `5.46%` → `12.97%`** under `k=40, t=0.8` (while remaining substantially lower — `0.46%` → `3.19%` — under `top_p=0.9, t=1.0`). As the model got sharper and built stronger copy circuits, `t=0.8` amplified those circuits into runaway loops.
+- **Attention-head circuits & remaining headroom:** All 36 heads (`6L × 6H`) show healthy circuit formation — two previous-token heads led by `L0H2` (`0.506` at 5K → `0.684` at 25K), four induction heads (`L1H0 = 0.351`, `L3H5 = 0.256`, `L4H3 = 0.227`, `L5H2 = 0.164`), and spontaneous position-0 attention sinks up to `0.395` (`L3H5`). At the same time, **5 early-layer heads remain 87%–98% uniform** (`L0H4: 0.978`, `L0H3: 0.961`, `L1H2: 0.908`, `L1H4: 0.897`, `L0H0: 0.874`), and logit-lens probing shows tied `wte`/`lm_head` alpha-word self-echo dropping 700× across Block 0 (`99.50%` → `0.141%`) down to `0.044%` at Layer 4 and **`0.068%` at Layer 5** (roughly `6.9×` the observed OpenWebText sample rate of `0.010%` — `1` immediate repeat across `10,055` eligible alpha-word tokens, so the exact multiplier has wide sample variance). Combined with the still-diffuse early heads, `L0H2` continuing to sharpen through step 25K, and `102.4M` tokens remaining well below Chinchilla optimal, the `6L / 6H / 384D` attention body shows clear headroom for longer training.
+
+See [`docs/feat/nucleus-sampling-diagnostics/nucleus-diagnostics-results.webp`](docs/feat/nucleus-sampling-diagnostics/nucleus-diagnostics-results.webp) for the decoding sweep, 5K → 25K trajectory, 6×6 attention-head heatmap, logit-lens echo curve, and side-by-side CLI samples.
+
 ### Model 07: Planned Next Steps
 
 Next scaling steps on top of the GPT-2 init baseline: `bfloat16` mixed precision + TF32 matmuls, gradient accumulation to decouple effective batch size from 8 GB VRAM, configurable checkpoint/eval intervals, and longer token budgets (200M–600M tokens).
@@ -253,11 +282,27 @@ During training, the script:
 ### Generate Text
 
 ```bash
+# Default top-k + temperature sampling
 uv run python generate.py checkpoint_final.pt \
   --prompt "To be or not" \
   --max_new_tokens 200 \
   --temperature 0.8 \
   --top_k 40 \
+  --seed 42
+
+# Pure nucleus (top-p) sampling (--top_p defaults temperature to 1.0; mutually exclusive with --top_k)
+uv run python generate.py checkpoint_final.pt \
+  --prompt "The United States" \
+  --max_new_tokens 200 \
+  --top_p 0.9 \
+  --seed 42
+
+# Pure temperature sampling (disable top-k with --top_k 0)
+uv run python generate.py checkpoint_final.pt \
+  --prompt "The United States" \
+  --max_new_tokens 200 \
+  --top_k 0 \
+  --temperature 0.9 \
   --seed 42
 ```
 
@@ -265,8 +310,9 @@ uv run python generate.py checkpoint_final.pt \
 |--------|-------------|
 | `--prompt` | Starting text for generation |
 | `--max_new_tokens` | Number of tokens to generate |
-| `--temperature` | Sampling temperature; lower values are more deterministic |
-| `--top_k` | Sample only from the `k` most likely next tokens |
+| `--temperature` | Sampling temperature (`> 0`; defaults to `1.0` with `--top_p`, else `0.8`) |
+| `--top_k` | Sample only from the `k` most likely next tokens (default `40` when `--top_p` is omitted; `0` disables) |
+| `--top_p` | Nucleus sampling cumulative probability threshold in `(0, 1]` (mutually exclusive with `--top_k`) |
 | `--seed` | Optional random seed for reproducible sampling |
 
 ## Current Data Pipeline
