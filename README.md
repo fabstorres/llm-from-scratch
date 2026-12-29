@@ -212,7 +212,7 @@ See [`docs/feat/retrain-model6-checkpoints/model-06-25k-results.webp`](docs/feat
 
 #### Model 06 Decoding & Attention-Head Diagnostics (Nucleus Sampling vs. Top-k)
 
-To investigate repetition loops (`"the second largest ... the second largest"`) and immediate word stutters (`"campaign campaign"`, `"future future"`) in Model-06's samples — and test whether the `6L / 6H / 384D` attention heads still have headroom — [`generate.py`](generate.py) now supports nucleus sampling (`--top_p`, via `filter_logits`) alongside `--top_k` (set `--top_k 0` to isolate nucleus sampling).
+To investigate repetition loops (`"the second largest ... the second largest"`) and immediate word stutters (`"campaign campaign"`, `"future future"`) in Model-06's samples — and test whether the `6L / 6H / 384D` attention heads still have headroom — [`generate.py`](generate.py) now supports nucleus sampling (`--top_p`, via `filter_logits`), mutually exclusive with `--top_k` and defaulting `--temperature` to `1.0` so `--top_p 0.9` runs pure Holtzman nucleus sampling out of the box.
 
 Evaluating **100 held-out OpenWebText validation prefixes** (16 tokens without `<|endoftext|>` → 200 generated tokens, sampled via `np.random.default_rng(12345)` from the last 10% split; CUDA `bs=25`, `seed=42`) on `model-06-25k/checkpoint_final.pt` reproduces the core dynamics of Holtzman et al. (*The Curious Case of Neural Text Degeneration*, 2019):
 
@@ -282,7 +282,7 @@ During training, the script:
 ### Generate Text
 
 ```bash
-# Default top-k sampling
+# Default top-k + temperature sampling
 uv run python generate.py checkpoint_final.pt \
   --prompt "To be or not" \
   --max_new_tokens 200 \
@@ -290,13 +290,19 @@ uv run python generate.py checkpoint_final.pt \
   --top_k 40 \
   --seed 42
 
-# Nucleus (top-p) sampling (disable top-k with --top_k 0)
+# Pure nucleus (top-p) sampling (--top_p defaults temperature to 1.0; mutually exclusive with --top_k)
 uv run python generate.py checkpoint_final.pt \
   --prompt "The United States" \
   --max_new_tokens 200 \
-  --temperature 1.0 \
-  --top_k 0 \
   --top_p 0.9 \
+  --seed 42
+
+# Pure temperature sampling (disable top-k with --top_k 0)
+uv run python generate.py checkpoint_final.pt \
+  --prompt "The United States" \
+  --max_new_tokens 200 \
+  --top_k 0 \
+  --temperature 0.9 \
   --seed 42
 ```
 
@@ -304,9 +310,9 @@ uv run python generate.py checkpoint_final.pt \
 |--------|-------------|
 | `--prompt` | Starting text for generation |
 | `--max_new_tokens` | Number of tokens to generate |
-| `--temperature` | Sampling temperature (`> 0`); lower values are more deterministic |
-| `--top_k` | Sample only from the `k` most likely next tokens (`0` disables) |
-| `--top_p` | Nucleus sampling cumulative probability threshold in `(0, 1]` (`1.0` disables) |
+| `--temperature` | Sampling temperature (`> 0`; defaults to `1.0` with `--top_p`, else `0.8`) |
+| `--top_k` | Sample only from the `k` most likely next tokens (default `40` when `--top_p` is omitted; `0` disables) |
+| `--top_p` | Nucleus sampling cumulative probability threshold in `(0, 1]` (mutually exclusive with `--top_k`) |
 | `--seed` | Optional random seed for reproducible sampling |
 
 ## Current Data Pipeline
