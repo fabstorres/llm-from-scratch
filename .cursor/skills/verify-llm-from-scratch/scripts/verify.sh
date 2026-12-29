@@ -261,13 +261,23 @@ f80 = filter_logits(logits, temperature=1.0, top_k=0, top_p=0.80)
 assert torch.isfinite(f80[0, 0]) and torch.isfinite(f80[0, 1])
 assert torch.isinf(f80[0, 2]) and torch.isinf(f80[0, 3])
 
+equal_logits = torch.zeros((1, 4))
+f_eq = filter_logits(equal_logits, temperature=1.0, top_k=0, top_p=0.50)
+assert int(torch.isfinite(f_eq).sum().item()) == 2
+
 f10 = filter_logits(logits, temperature=1.0, top_k=0, top_p=0.10)
 assert torch.isfinite(f10[0, 0]) and torch.all(torch.isinf(f10[0, 1:]))
 
 f_combo = filter_logits(logits, temperature=1.0, top_k=2, top_p=0.99)
 assert torch.isfinite(f_combo[0, 0]) and torch.isfinite(f_combo[0, 1])
 assert torch.isinf(f_combo[0, 2]) and torch.isinf(f_combo[0, 3])
-print("filter_logits nucleus invariants OK (boundary retention, top-1 floor, top_k+top_p composition)")
+
+for tiny_temp in (1e-40, 1e-300):
+    f_tiny = filter_logits(torch.tensor([[10.0, 9.0, 8.0]]), temperature=tiny_temp, top_k=40, top_p=0.9)
+    probs_tiny = torch.softmax(f_tiny, dim=-1)
+    assert torch.all(torch.isfinite(probs_tiny))
+    assert probs_tiny[0, 0].item() == 1.0 and probs_tiny[0, 1:].sum().item() == 0.0
+print("filter_logits nucleus invariants OK (exact boundary, top-1 floor, top_k+top_p, tiny-temp stability)")
 PY
     p1="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --temperature 1.0 --top_k 0 --top_p 0.9 --seed 42)"
     p2="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 20 --temperature 1.0 --top_k 0 --top_p 0.9 --seed 42)"
@@ -276,6 +286,8 @@ PY
     p_tiny="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 15 --temperature 1.0 --top_k 0 --top_p 1e-6 --seed 42)"
     p_greedy="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 15 --temperature 1.0 --top_k 1 --top_p 1.0 --seed 42)"
     test "$p_tiny" = "$p_greedy"
+    p_tiny_temp="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 15 --temperature 1e-40 --top_k 40 --top_p 0.9 --seed 42)"
+    test "$p_tiny_temp" = "$p_greedy"
     p_combo="$(uv run python generate.py "$scratch_dir/run-gpt2/checkpoint_final.pt" --prompt "To be or not" --max_new_tokens 15 --temperature 0.8 --top_k 40 --top_p 0.9 --seed 42)"
     [[ "$p_combo" == "To be or not"* ]]
     for bad_args in "--top_p 0" "--top_p 1.5" "--top_k -1" "--temperature 0" "--max_new_tokens -1"; do
