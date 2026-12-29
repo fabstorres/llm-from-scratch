@@ -33,3 +33,4 @@ Preconditions: `$SCRATCH_DIR/sample.bin`, `$SCRATCH_DIR/sample.bin.json`, `$SCRA
 - Validation split uses the last 10% of tokens, so any tiny fixture must have enough tokens for `block_size` or `get_batch` (in both `load_bin_data` and `load_data`) raises `ValueError`.
 - Passing `--tokenizer` or `--tiktoken` with a `.bin` input (or passing both together) raises `ValueError`; tokenizer metadata for `.bin` datasets always comes from `<dataset>.bin.json`.
 - `tiktoken` caches encodings in `/tmp` by default (cleared on reboot); set `TIKTOKEN_CACHE_DIR=~/.cache/tiktoken` for offline persistence.
+- `--precision auto` defaults to `fp32` on MPS and CPU; explicit `--precision bf16` on MPS depends on macOS and PyTorch support.

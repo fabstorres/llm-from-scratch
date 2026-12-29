@@ -193,15 +193,30 @@ PY
     echo "=== feature: train-gpt (AMP bf16 precision invariants) ==="
     uv run python - <<'PY'
 import torch
+import train as train_mod
 from train import cuda_supports_bf16, get_autocast_context, resolve_precision
 
 assert resolve_precision(torch.device("cpu"), "auto") == "fp32"
+assert resolve_precision(torch.device("cpu"), None) == "fp32"
 assert resolve_precision(torch.device("cpu"), "fp32") == "fp32"
 assert resolve_precision(torch.device("cpu"), "bf16") == "bf16"
 assert resolve_precision(torch.device("mps"), "auto") == "fp32"
 expected_cuda = "bf16" if cuda_supports_bf16() else "fp32"
 assert resolve_precision(torch.device("cuda"), "auto") == expected_cuda
 assert resolve_precision(torch.device("cuda"), "fp32") == "fp32"
+
+orig_cuda_bf16 = train_mod.cuda_supports_bf16
+try:
+    train_mod.cuda_supports_bf16 = lambda: False
+    assert resolve_precision(torch.device("cuda"), "auto") == "fp32"
+    try:
+        resolve_precision(torch.device("cuda"), "bf16")
+        raise AssertionError("Expected bf16 on non-native CUDA to fail")
+    except ValueError:
+        pass
+finally:
+    train_mod.cuda_supports_bf16 = orig_cuda_bf16
+
 try:
     resolve_precision(torch.device("cpu"), "fp16")
     raise AssertionError("Expected unsupported precision to fail")
@@ -215,8 +230,12 @@ print(f"AMP precision invariants OK | cuda_auto={expected_cuda}")
 PY
 
     echo "=== feature: train-gpt (explicit --precision fp32 and --precision bf16) ==="
-    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-fp32" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision fp32
-    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-bf16" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision bf16
+    out_fp32="$(uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-fp32" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision fp32 2>&1)"
+    echo "$out_fp32"
+    grep -q "(precision: fp32)" <<<"$out_fp32"
+    out_bf16="$(uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-bf16" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision bf16 2>&1)"
+    echo "$out_bf16"
+    grep -q "(precision: bf16)" <<<"$out_bf16"
 
     echo "=== feature: train-gpt (BPE .bin) ==="
     uv run python train.py "$scratch_dir/sample.bin" --output-dir "$scratch_dir/run-bpe" --max-steps 5 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
