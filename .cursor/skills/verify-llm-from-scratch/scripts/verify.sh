@@ -183,7 +183,40 @@ PY
       exit 1
     fi
     test ! -e "$scratch_dir/rejected-dir"
-    echo "train CLI guard OK (.bin + --tiktoken rejected before mkdir)"
+    if uv run python train.py data/shakespeare.txt --precision fp16 --output-dir "$scratch_dir/rejected-prec" --max-steps 1 >/dev/null 2>&1; then
+      echo "Expected invalid --precision fp16 to fail" >&2
+      exit 1
+    fi
+    test ! -e "$scratch_dir/rejected-prec"
+    echo "train CLI guards OK (.bin + --tiktoken and invalid --precision rejected before mkdir)"
+
+    echo "=== feature: train-gpt (AMP bf16 precision invariants) ==="
+    uv run python - <<'PY'
+import torch
+from train import cuda_supports_bf16, get_autocast_context, resolve_precision
+
+assert resolve_precision(torch.device("cpu"), "auto") == "fp32"
+assert resolve_precision(torch.device("cpu"), "fp32") == "fp32"
+assert resolve_precision(torch.device("cpu"), "bf16") == "bf16"
+assert resolve_precision(torch.device("mps"), "auto") == "fp32"
+expected_cuda = "bf16" if cuda_supports_bf16() else "fp32"
+assert resolve_precision(torch.device("cuda"), "auto") == expected_cuda
+assert resolve_precision(torch.device("cuda"), "fp32") == "fp32"
+try:
+    resolve_precision(torch.device("cpu"), "fp16")
+    raise AssertionError("Expected unsupported precision to fail")
+except ValueError:
+    pass
+ctx_bf16 = get_autocast_context(torch.device("cpu"), "bf16")
+with ctx_bf16:
+    out = torch.randn(4, 4) @ torch.randn(4, 4)
+    assert out.dtype == torch.bfloat16
+print(f"AMP precision invariants OK | cuda_auto={expected_cuda}")
+PY
+
+    echo "=== feature: train-gpt (explicit --precision fp32 and --precision bf16) ==="
+    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-fp32" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision fp32
+    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-bf16" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision bf16
 
     echo "=== feature: train-gpt (BPE .bin) ==="
     uv run python train.py "$scratch_dir/sample.bin" --output-dir "$scratch_dir/run-bpe" --max-steps 5 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
@@ -220,6 +253,12 @@ assert all(math.isfinite(v) for v in bpe_log["train"] + bpe_log["val"])
 gpt2_ckpt = torch.load(d / "run-gpt2/checkpoint_final.pt", map_location="cpu", weights_only=False)
 assert gpt2_ckpt["tokenizer_type"] == "tiktoken" and gpt2_ckpt["encoding_name"] == "gpt2"
 assert gpt2_ckpt["config"].vocab_size == 50257
+
+for prec_dir in ("run-fp32", "run-bf16"):
+    p_ckpt = torch.load(d / prec_dir / "checkpoint_final.pt", map_location="cpu", weights_only=False)
+    assert all(t.dtype == torch.float32 for t in p_ckpt["model_state_dict"].values()), prec_dir
+    p_log = json.loads((d / prec_dir / "loss_log.json").read_text(encoding="utf-8"))
+    assert len(p_log["train"]) == 2 and all(math.isfinite(v) for v in p_log["train"] + p_log["val"]), prec_dir
 
 gpt2_txt_ckpt = torch.load(d / "run-gpt2-txt/checkpoint_final.pt", map_location="cpu", weights_only=False)
 assert gpt2_txt_ckpt["tokenizer_type"] == "tiktoken" and gpt2_txt_ckpt["encoding_name"] == "gpt2"
@@ -310,7 +349,7 @@ PY
     [[ "$out_tk" == "To be"* ]]
     echo "top_k guard output: $out_tk"
 
-    for ckpt_dir in model-03 model-04 model-05 model-06; do
+    for ckpt_dir in model-03 model-04 model-05 model-06 model-07; do
       if [[ -f "$ckpt_dir/checkpoint_final.pt" ]]; then
         echo "=== feature: generate-text (local $ckpt_dir checkpoint) ==="
         out_local="$(uv run python generate.py "$ckpt_dir/checkpoint_final.pt" --prompt "The " --max_new_tokens 12 --seed 42)"
