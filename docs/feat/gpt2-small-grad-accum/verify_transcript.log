@@ -7,23 +7,23 @@ Seeded 7222 parquet docs and 20000 legacy char tokens
 
 
 
-Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 58728.92 docs/s]
-Wrote /tmp/llm-verify-bPCgIL/sample.bin
-Wrote /tmp/llm-verify-bPCgIL/sample.bin.json
-Tokenizer: /tmp/llm-verify-bPCgIL/sample.tokenizer.json
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 43155.36 docs/s]
+Wrote /tmp/llm-verify-Gso55c/sample.bin
+Wrote /tmp/llm-verify-Gso55c/sample.bin.json
+Tokenizer: /tmp/llm-verify-Gso55c/sample.tokenizer.json
 Vocabulary size: 512
 Total tokens: 568,586
 === feature: preprocess-bpe (reuse tokenizer) ===
-Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 57117.55 docs/s]
-Wrote /tmp/llm-verify-bPCgIL/sample_reuse.bin
-Wrote /tmp/llm-verify-bPCgIL/sample_reuse.bin.json
-Tokenizer: /tmp/llm-verify-bPCgIL/sample.tokenizer.json
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 51437.98 docs/s]
+Wrote /tmp/llm-verify-Gso55c/sample_reuse.bin
+Wrote /tmp/llm-verify-Gso55c/sample_reuse.bin.json
+Tokenizer: /tmp/llm-verify-Gso55c/sample.tokenizer.json
 Vocabulary size: 512
 Total tokens: 568,586
 === feature: preprocess-bpe (tiktoken gpt2 pack) ===
-Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 36881.33 docs/s]
-Wrote /tmp/llm-verify-bPCgIL/sample_gpt2.bin
-Wrote /tmp/llm-verify-bPCgIL/sample_gpt2.bin.json
+Writing tokens: 100%|██████████| 7222/7222 [00:00<00:00, 34917.52 docs/s]
+Wrote /tmp/llm-verify-Gso55c/sample_gpt2.bin
+Wrote /tmp/llm-verify-Gso55c/sample_gpt2.bin.json
 Tokenizer: tiktoken:gpt2
 Vocabulary size: 50,257
 Total tokens: 330,804
@@ -41,71 +41,79 @@ AMP precision invariants OK | cuda_auto=bf16
 Using device: cuda (precision: fp32)
 Dataset: 330,804 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 10.8315
-Training: 100%|██████████| 2/2 [00:00<00:00,  6.84it/s, loss=10.8509, lr=2.00e-05]
+Step     0 | val loss: 10.8391
+Training: 100%|██████████| 2/2 [00:00<00:00,  6.89it/s, loss=10.8137, lr=2.00e-05]
 Using device: cuda (precision: bf16)
 Dataset: 330,804 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 10.8258
-Training: 100%|██████████| 2/2 [00:00<00:00,  4.81it/s, loss=10.8052, lr=2.00e-05]
+Step     0 | val loss: 10.8322
+Training: 100%|██████████| 2/2 [00:00<00:00,  5.39it/s, loss=10.8643, lr=2.00e-05]
 === feature: train-gpt (LR schedule, grad-accum equivalence, save-every) ===
-Schedule & grad-accum invariants OK (warmup=0, bounds, micro-batch grad equivalence)
+Using device: cpu (precision: fp32)
+Model: 2L/2H/32D, 0.03M params | batch 4x1 (64 tok/step), lr 6.00e-04 (warmup 0), save_every 0
+Step     0 | val loss: 3.4804
+Training: 100%|██████████| 1/1 [00:00<00:00,  6.49it/s, loss=3.4804, lr=6.00e-04]
+Using device: cpu (precision: fp32)
+Model: 2L/2H/32D, 0.03M params | batch 2x2 (64 tok/step), lr 6.00e-04 (warmup 0), save_every 0
+Step     0 | val loss: 3.4603
+Training: 100%|██████████| 1/1 [00:00<00:00, 75.42it/s, loss=3.4804, lr=6.00e-04]
+Schedule & train() grad-accum invariants OK | norm 1.42668 vs 1.42668 | loss 3.48043 vs 3.48043
 Using device: cuda (precision: bf16)
 Dataset: 330,804 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params | batch 2x2 (128 tok/step), lr 6.00e-04 (warmup 2), save_every 2
-Step     0 | val loss: 10.8438
-Training: 100%|██████████| 5/5 [00:00<00:00, 11.30it/s, loss=10.7339, lr=1.95e-04]
+Step     0 | val loss: 10.8253
+Training: 100%|██████████| 5/5 [00:00<00:00, 11.61it/s, loss=10.7256, lr=1.95e-04]
 Using device: cuda (precision: bf16)
 Dataset: 330,804 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params | batch 2x2 (128 tok/step), lr 6.00e-04 (warmup 0), save_every 0
-Step     0 | val loss: 10.8353
-Training: 100%|██████████| 3/3 [00:00<00:00,  7.65it/s, loss=10.7769, lr=1.95e-04]
+Step     0 | val loss: 10.8431
+Training: 100%|██████████| 3/3 [00:00<00:00,  7.38it/s, loss=10.7905, lr=1.95e-04]
 grad-accum & save-every CLI runs OK (save_every=2 wrote ckpt 2,4,final; save_every=0 wrote final only)
 === feature: train-gpt (BPE .bin) ===
 Using device: cuda (precision: bf16)
 Dataset: 568,586 tokens, vocab size: 512
 Model: 2L/2H/64D, 0.13M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 6.2507
-Training: 100%|██████████| 5/5 [00:00<00:00, 12.85it/s, loss=6.2463, lr=5.00e-05]
+Step     0 | val loss: 6.2496
+Training: 100%|██████████| 5/5 [00:00<00:00, 12.10it/s, loss=6.2610, lr=5.00e-05]
 === feature: train-gpt (tiktoken gpt2 .bin) ===
 Using device: cuda (precision: bf16)
 Dataset: 330,804 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 10.8425
-Training: 100%|██████████| 3/3 [00:00<00:00,  7.99it/s, loss=10.8359, lr=3.00e-05]
+Step     0 | val loss: 10.8480
+Training: 100%|██████████| 3/3 [00:00<00:00,  7.89it/s, loss=10.8457, lr=3.00e-05]
 === feature: train-gpt (tiktoken gpt2 .txt) ===
 Using device: cuda (precision: bf16)
 Dataset: 338,025 tokens, vocab size: 50257
 Model: 2L/2H/64D, 3.32M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 10.8183
-Training: 100%|██████████| 2/2 [00:00<00:00,  5.34it/s, loss=10.8389, lr=2.00e-05]
+Step     0 | val loss: 10.8224
+Training: 100%|██████████| 2/2 [00:00<00:00,  5.29it/s, loss=10.8257, lr=2.00e-05]
 === feature: train-gpt (BPE .txt via --tokenizer) ===
 Using device: cuda (precision: bf16)
 Dataset: 575,809 tokens, vocab size: 512
 Model: 2L/2H/64D, 0.13M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 6.2279
-Training: 100%|██████████| 2/2 [00:00<00:00,  5.61it/s, loss=6.2268, lr=2.00e-05]
+Step     0 | val loss: 6.2335
+Training: 100%|██████████| 2/2 [00:00<00:00,  5.69it/s, loss=6.2664, lr=2.00e-05]
 === feature: train-gpt (legacy char .bin) ===
 Using device: cuda (precision: bf16)
 Dataset: 20,000 tokens, vocab size: 58
 Model: 2L/2H/64D, 0.11M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 4.0807
-Training: 100%|██████████| 2/2 [00:00<00:00,  5.07it/s, loss=4.0981, lr=2.00e-05]
+Step     0 | val loss: 4.0606
+Training: 100%|██████████| 2/2 [00:00<00:00,  5.30it/s, loss=4.0410, lr=2.00e-05]
 === feature: train-gpt (char .txt) ===
 Using device: cuda (precision: bf16)
 Dataset: 1,115,394 tokens, vocab size: 65
 Model: 2L/2H/64D, 0.11M params | batch 4x1 (128 tok/step), lr 1.00e-03 (warmup 100), save_every 1000
-Step     0 | val loss: 4.1984
-Training: 100%|██████████| 3/3 [00:00<00:00,  7.85it/s, loss=4.1986, lr=3.00e-05]
+Step     0 | val loss: 4.2007
+Training: 100%|██████████| 3/3 [00:00<00:00,  7.85it/s, loss=4.2034, lr=3.00e-05]
 === feature: train-gpt (verify checkpoints + loss_log) ===
 train-gpt verified: BPE, tiktoken gpt2, legacy char .bin, and char .txt OK
 === feature: generate-text (BPE deterministic + prompt prefix) ===
-BPE output: To be or notET� amem�em� sht<|endoftext|>;th��ot will l�
+BPE output: To be or notemat�enroIorar� in� comoodw�� on�4
 === feature: generate-text (tiktoken gpt2 deterministic + prompt prefix) ===
-Tiktoken output: To be or notcommerce @@ardi hom Carbon collaps impeachment coming �pieceorough Kumar nursingNazis Albany Reform 79GOVAlit
+Tiktoken output: To be or not sellColorado OPS upcomingMargBuzzathlon solderexpressJDCOL crotch Doct FT bothers wombAScil UT fry
 === feature: generate-text (nucleus top_p invariants + CLI guards) ===
 filter_logits nucleus invariants OK (mutual exclusion, default temp, exact boundary, top-1 floor, tiny-temp stability)
-Nucleus top_p output: To be or notooter Robertson Cyrusfine Grimes bend hears Delta scamVol Man Christinesylvobiles Judicial divid88 imperialismjustice conglomer
+Nucleus top_p output: To be or notooter Robertson stewfine CPU And hears Delta SparrowVolMRI Christinesylvobiles Judicial divid88 Humphjustice conglomer
 generate CLI guards OK (top_k/top_p mutual exclusion, top_p default temp=1.0, bounds, tiny top_p & tiny temp == greedy)
 === feature: generate-text (top_k > vocab_size guard) ===
 top_k guard output: To bep,K;juJaAc
