@@ -188,7 +188,15 @@ PY
       exit 1
     fi
     test ! -e "$scratch_dir/rejected-prec"
-    echo "train CLI guards OK (.bin + --tiktoken and invalid --precision rejected before mkdir)"
+    for bad_train_args in "--lr 0" "--lr=-1e-3" "--lr nan" "--lr inf" "--warmup-steps -1" "--grad-accum 0" "--save-every -1"; do
+      if bad_err="$(uv run python train.py data/shakespeare.txt $bad_train_args --output-dir "$scratch_dir/rejected-sched" --max-steps 1 2>&1)"; then
+        echo "Expected train.py to reject: $bad_train_args" >&2
+        exit 1
+      fi
+      grep -q "must be" <<<"$bad_err"
+      test ! -e "$scratch_dir/rejected-sched"
+    done
+    echo "train CLI guards OK (.bin + --tiktoken, invalid --precision, and schedule/accum bounds rejected before mkdir)"
 
     echo "=== feature: train-gpt (AMP bf16 precision invariants) ==="
     uv run python - <<'PY'
@@ -236,6 +244,97 @@ PY
     out_bf16="$(uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-bf16" --max-steps 2 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32 --precision bf16 2>&1)"
     echo "$out_bf16"
     grep -q "(precision: bf16)" <<<"$out_bf16"
+
+    echo "=== feature: train-gpt (LR schedule, grad-accum equivalence, save-every) ==="
+    uv run python - "$scratch_dir" <<'PY'
+import json, math, sys
+from pathlib import Path
+import torch
+import train as train_mod
+from tokenizer import CharTokenizer
+from train import get_lr, train, validate_training_params
+
+assert math.isclose(get_lr(0, 0, 10, 6e-4, 6e-5), 6e-4, rel_tol=1e-9)
+assert math.isclose(get_lr(10, 0, 10, 6e-4, 6e-5), 6e-5, rel_tol=1e-9)
+assert math.isclose(get_lr(0, 500, 25000, 6e-4, 6e-5), 6e-4 / 500, rel_tol=1e-9)
+assert math.isclose(get_lr(499, 500, 25000, 6e-4, 6e-5), 6e-4, rel_tol=1e-9)
+for bad in [(0.0, 10, 1, 100), (float("inf"), 10, 1, 100), (1e-3, -1, 1, 100), (1e-3, 10, 0, 100), (1e-3, 10, 1, -5)]:
+    try:
+        validate_training_params(*bad)
+        raise AssertionError(f"Expected validate_training_params to reject {bad}")
+    except ValueError:
+        pass
+
+scratch = Path(sys.argv[1])
+tok = CharTokenizer.from_vocab([chr(ord("a") + i) for i in range(32)])
+torch.manual_seed(123)
+fixed_x = torch.randint(0, 32, (4, 16))
+fixed_y = torch.randint(0, 32, (4, 16))
+
+def run_stubbed(bs, accum, tag):
+    idx = {"i": 0}
+    norms = []
+    orig_dev = train_mod.get_device
+    orig_load = train_mod.load_data
+    orig_clip = torch.nn.utils.clip_grad_norm_
+
+    def stub_load(filepath, block_size, batch_size, device, tokenizer=None):
+        def get_train():
+            start = idx["i"] * batch_size
+            idx["i"] += 1
+            return fixed_x[start:start + batch_size].to(device), fixed_y[start:start + batch_size].to(device)
+        def get_val():
+            return fixed_x[:batch_size].to(device), fixed_y[:batch_size].to(device)
+        return get_train, get_val, tok
+
+    def spy_clip(parameters, max_norm):
+        norm = orig_clip(parameters, max_norm)
+        norms.append(float(norm))
+        return norm
+
+    try:
+        train_mod.get_device = lambda: torch.device("cpu")
+        train_mod.load_data = stub_load
+        torch.nn.utils.clip_grad_norm_ = spy_clip
+        torch.manual_seed(7)
+        out_dir = scratch / f"equiv-{tag}"
+        train(
+            "stub.txt",
+            max_steps=1,
+            batch_size=bs,
+            n_layer=2,
+            n_head=2,
+            n_embd=32,
+            block_size=16,
+            output_dir=out_dir,
+            precision="fp32",
+            lr=6e-4,
+            warmup_steps=0,
+            grad_accum=accum,
+            save_every=0,
+        )
+        log = json.loads((out_dir / "loss_log.json").read_text(encoding="utf-8"))
+        return norms[0], log["train"][0]
+    finally:
+        train_mod.get_device = orig_dev
+        train_mod.load_data = orig_load
+        torch.nn.utils.clip_grad_norm_ = orig_clip
+
+norm_full, loss_full = run_stubbed(4, 1, "4x1")
+norm_acc, loss_acc = run_stubbed(2, 2, "2x2")
+assert math.isclose(norm_full, norm_acc, rel_tol=1e-5, abs_tol=1e-5), (norm_full, norm_acc)
+assert math.isclose(loss_full, loss_acc, rel_tol=1e-5, abs_tol=1e-5), (loss_full, loss_acc)
+print(f"Schedule & train() grad-accum invariants OK | norm {norm_full:.5f} vs {norm_acc:.5f} | loss {loss_full:.5f} vs {loss_acc:.5f}")
+PY
+    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-accum" --max-steps 5 --batch-size 2 --grad-accum 2 --lr 6e-4 --warmup-steps 2 --save-every 2 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+    test -f "$scratch_dir/run-accum/checkpoint_2.pt"
+    test -f "$scratch_dir/run-accum/checkpoint_4.pt"
+    test -f "$scratch_dir/run-accum/checkpoint_final.pt"
+    uv run python train.py "$scratch_dir/sample_gpt2.bin" --output-dir "$scratch_dir/run-nosave" --max-steps 3 --batch-size 2 --grad-accum 2 --lr 6e-4 --warmup-steps 0 --save-every 0 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
+    test ! -e "$scratch_dir/run-nosave/checkpoint_1.pt"
+    test ! -e "$scratch_dir/run-nosave/checkpoint_2.pt"
+    test -f "$scratch_dir/run-nosave/checkpoint_final.pt"
+    echo "grad-accum & save-every CLI runs OK (save_every=2 wrote ckpt 2,4,final; save_every=0 wrote final only)"
 
     echo "=== feature: train-gpt (BPE .bin) ==="
     uv run python train.py "$scratch_dir/sample.bin" --output-dir "$scratch_dir/run-bpe" --max-steps 5 --batch-size 4 --n-layer 2 --n-head 2 --n-embd 64 --block-size 32
@@ -368,7 +467,7 @@ PY
     [[ "$out_tk" == "To be"* ]]
     echo "top_k guard output: $out_tk"
 
-    for ckpt_dir in model-03 model-04 model-05 model-06 model-07; do
+    for ckpt_dir in model-03 model-04 model-05 model-06 model-07 model-08; do
       if [[ -f "$ckpt_dir/checkpoint_final.pt" ]]; then
         echo "=== feature: generate-text (local $ckpt_dir checkpoint) ==="
         out_local="$(uv run python generate.py "$ckpt_dir/checkpoint_final.pt" --prompt "The " --max_new_tokens 12 --seed 42)"

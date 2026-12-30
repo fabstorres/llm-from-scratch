@@ -133,6 +133,17 @@ def get_autocast_context(device, precision):
     return contextlib.nullcontext()
 
 
+def validate_training_params(lr, warmup_steps, grad_accum, save_every):
+    if not math.isfinite(lr) or lr <= 0:
+        raise ValueError("lr must be a finite number > 0")
+    if warmup_steps < 0:
+        raise ValueError("warmup_steps must be >= 0")
+    if grad_accum < 1:
+        raise ValueError("grad_accum must be >= 1")
+    if save_every < 0:
+        raise ValueError("save_every must be >= 0")
+
+
 def get_lr(step, warmup_steps, max_steps, max_lr, min_lr):
     if step < warmup_steps:
         return max_lr * (step + 1) / warmup_steps
@@ -154,10 +165,15 @@ def train(
     tokenizer_path=None,
     tiktoken_encoding=None,
     precision="auto",
+    lr=1e-3,
+    warmup_steps=100,
+    grad_accum=1,
+    save_every=1000,
 ):
     if tokenizer_path is not None and tiktoken_encoding is not None:
         raise ValueError("Specify either --tokenizer or --tiktoken, not both")
 
+    validate_training_params(lr, warmup_steps, grad_accum, save_every)
     device = get_device()
     resolved_precision = resolve_precision(device, precision)
     print(f"Using device: {device} (precision: {resolved_precision})")
@@ -193,16 +209,17 @@ def train(
         n_embd=n_embd,
     )
     model = GPT(config).to(device)
+    max_lr = lr
+    min_lr = max_lr * 0.1
+    effective_tokens = batch_size * grad_accum * block_size
     print(
         f"Model: {n_layer}L/{n_head}H/{n_embd}D, "
-        f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f}M params"
+        f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f}M params | "
+        f"batch {batch_size}x{grad_accum} ({effective_tokens:,} tok/step), "
+        f"lr {max_lr:.2e} (warmup {warmup_steps}), save_every {save_every}"
     )
 
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=0.01)
-
-    max_lr = 1e-3
-    min_lr = max_lr * 0.1
-    warmup_steps = 100
+    optimizer = torch.optim.AdamW(model.parameters(), lr=max_lr, weight_decay=0.01)
 
     loss_log = {"steps": [], "train": [], "val": []}
     tokenizer_state = serialize_tokenizer(tokenizer)
@@ -222,22 +239,26 @@ def train(
                 tqdm.write(f"Step {step:5d} | val loss: {val_loss:.4f}")
             model.train()
 
-        lr = get_lr(step, warmup_steps, max_steps, max_lr, min_lr)
+        step_lr = get_lr(step, warmup_steps, max_steps, max_lr, min_lr)
         for param_group in optimizer.param_groups:
-            param_group["lr"] = lr
+            param_group["lr"] = step_lr
 
-        x, y = get_train_batch()
-        with get_autocast_context(device, resolved_precision):
-            _, loss = model(x, y)
         optimizer.zero_grad()
-        loss.backward()
+        step_loss = torch.zeros((), device=device)
+        for _ in range(grad_accum):
+            x, y = get_train_batch()
+            with get_autocast_context(device, resolved_precision):
+                _, loss = model(x, y)
+            (loss / grad_accum).backward()
+            step_loss += loss.detach() / grad_accum
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
 
-        pbar.set_postfix(loss=f"{loss.item():.4f}", lr=f"{lr:.2e}")
+        step_loss_value = step_loss.item()
+        pbar.set_postfix(loss=f"{step_loss_value:.4f}", lr=f"{step_lr:.2e}")
 
         loss_log["steps"].append(step)
-        loss_log["train"].append(loss.item())
+        loss_log["train"].append(step_loss_value)
         if step % 100 == 0:
             loss_log["val"].append(val_loss)
 
@@ -253,7 +274,7 @@ def train(
             tqdm.write(f"\n--- Step {step} sample ---\n{sample}\n---\n")
             model.train()
 
-        if step > 0 and step % 1000 == 0:
+        if save_every > 0 and step > 0 and step % save_every == 0:
             torch.save(
                 {
                     "step": step,
@@ -298,6 +319,10 @@ if __name__ == "__main__":
         default="auto",
         help="Training precision: auto uses bf16 AMP on native CUDA, else fp32",
     )
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--warmup-steps", type=int, default=100)
+    parser.add_argument("--grad-accum", type=int, default=1)
+    parser.add_argument("--save-every", type=int, default=1000)
     args = parser.parse_args()
     train(
         args.data_path,
@@ -311,4 +336,8 @@ if __name__ == "__main__":
         tokenizer_path=args.tokenizer,
         tiktoken_encoding=args.tiktoken,
         precision=args.precision,
+        lr=args.lr,
+        warmup_steps=args.warmup_steps,
+        grad_accum=args.grad_accum,
+        save_every=args.save_every,
     )
