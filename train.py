@@ -145,7 +145,7 @@ def validate_training_params(lr, warmup_steps, grad_accum, save_every):
 
 
 def get_lr(step, warmup_steps, max_steps, max_lr, min_lr):
-    if warmup_steps > 0 and step < warmup_steps:
+    if step < warmup_steps:
         return max_lr * (step + 1) / warmup_steps
     if step >= max_steps:
         return min_lr
@@ -244,20 +244,21 @@ def train(
             param_group["lr"] = step_lr
 
         optimizer.zero_grad()
-        step_loss = 0.0
+        step_loss = torch.zeros((), device=device)
         for _ in range(grad_accum):
             x, y = get_train_batch()
             with get_autocast_context(device, resolved_precision):
                 _, loss = model(x, y)
             (loss / grad_accum).backward()
-            step_loss += loss.item() / grad_accum
+            step_loss += loss.detach() / grad_accum
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
 
-        pbar.set_postfix(loss=f"{step_loss:.4f}", lr=f"{step_lr:.2e}")
+        step_loss_value = step_loss.item()
+        pbar.set_postfix(loss=f"{step_loss_value:.4f}", lr=f"{step_lr:.2e}")
 
         loss_log["steps"].append(step)
-        loss_log["train"].append(step_loss)
+        loss_log["train"].append(step_loss_value)
         if step % 100 == 0:
             loss_log["val"].append(val_loss)
 
